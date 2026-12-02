@@ -247,6 +247,19 @@ class JadwalRepository(BaseRepository):
             self._raise_write_error(exc, "memperbarui jadwal")
         return self.admin_get_by_id(jadwal_id)
 
+    def delete(self, jadwal_id: str) -> bool:
+        """Delete a schedule row; related sessions/attendance cascade in the DB."""
+        try:
+            res = (
+                self.client.table("jadwal_kuliah")
+                .delete()
+                .eq("id", jadwal_id)
+                .execute()
+            )
+        except Exception as exc:
+            self._raise_write_error(exc, "menghapus jadwal")
+        return bool(res.data)
+
     @staticmethod
     def _raise_write_error(exc: Exception, action: str) -> None:
         """Translate common Supabase write failures into domain exceptions."""
