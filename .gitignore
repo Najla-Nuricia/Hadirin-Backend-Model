@@ -10,6 +10,8 @@ venv/
 ENV/
 *.env
 .env
+/foto/
+/qa/reports/face_verification/
 
 
 # Testing
