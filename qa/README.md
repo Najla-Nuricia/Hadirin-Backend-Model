@@ -10,10 +10,11 @@ the active Supabase `foto_wajah` embeddings using the configured production thre
 strategy, and MobileFaceNet pipeline, and only performs database reads. It does not enroll
 faces, modify configuration, or write attendance data.
 
-The expected local dataset is four NIM folders and `unknown`, with 10 photos per folder.
-Ten unknown probes are assigned to the four sorted NIMs in a 3, 3, 2, 2 split. Unsupported
-photos and detection failures are logged as rejections; missing registration or invalid
-embeddings are reported without creating enrollment data.
+The expected local dataset has one or more NIM folders with 10 photos each, and one or more
+folders named `unknown` or `Unknown <label>`. Unknown photos from all such folders are
+combined and assigned round-robin to the sorted NIM folders, keeping impostor probes
+balanced across targets. Unsupported photos and detection failures are logged as rejections;
+missing registration or invalid embeddings are reported without creating enrollment data.
 The folder `foto/123/` is treated as respondent label `123` but verified against target NIM
 `1234`, which must exist in Supabase and have valid active embeddings.
 
