@@ -53,7 +53,6 @@ from ml.inference.face_embedder import (
 ROOT = Path(__file__).resolve().parents[1]
 DATASET_DIR = ROOT / "foto"
 REPORT_DIR = ROOT / "qa" / "reports" / "face_verification"
-UNKNOWN_TARGET_COUNTS = (3, 3, 2, 2)
 FOLDER_NIM_OVERRIDES = {"123": "1234"}
 EXPECTED_PHOTOS_PER_FOLDER = 10
 EMBEDDING_DIMENSION = 512
@@ -222,19 +221,19 @@ def validate_folders(dataset_dir: Path) -> tuple[list[Path], list[Path]]:
     if not dataset_dir.is_dir():
         raise FileNotFoundError(f"Folder dataset tidak ditemukan: {dataset_dir}")
     folders = sorted(path for path in dataset_dir.iterdir() if path.is_dir())
-    identities = [path for path in folders if path.name != "unknown"]
-    unknown = [path for path in folders if path.name == "unknown"]
-    if len(identities) != 4 or len(unknown) != 1:
-        raise ValueError("Dataset harus berisi tepat 4 folder NIM dan satu folder unknown.")
-    for folder in folders:
+    identities = [path for path in folders if not path.name.lower().startswith("unknown")]
+    unknown = [path for path in folders if path.name.lower().startswith("unknown")]
+    if not identities or not unknown:
+        raise ValueError("Dataset harus berisi folder NIM dan setidaknya satu folder unknown.")
+    for folder in identities:
         files = sorted(path for path in folder.iterdir() if path.is_file())
         if len(files) != EXPECTED_PHOTOS_PER_FOLDER:
             raise ValueError(
                 f"Folder {folder.name} harus berisi tepat {EXPECTED_PHOTOS_PER_FOLDER} foto; "
                 f"ditemukan {len(files)}."
             )
-    if len(identities) != len(UNKNOWN_TARGET_COUNTS):
-        raise ValueError("Alokasi unknown harus mencakup keempat NIM.")
+    if not any(path.is_file() for folder in unknown for path in folder.iterdir()):
+        raise ValueError("Folder unknown harus berisi setidaknya satu foto.")
     target_nims = [FOLDER_NIM_OVERRIDES.get(folder.name, folder.name) for folder in identities]
     if len(set(target_nims)) != len(target_nims):
         raise ValueError("Pemetaan folder ke NIM target menghasilkan NIM duplikat.")
@@ -300,17 +299,12 @@ def load_reference(
 def assign_unknown_targets(
     unknown_files: list[Path], identity_folders: list[Path]
 ) -> dict[Path, Path]:
-    result: dict[Path, Path] = {}
-    offset = 0
-    for folder, count in zip(identity_folders, UNKNOWN_TARGET_COUNTS, strict=True):
-        for image in unknown_files[offset : offset + count]:
-            result[image] = folder
-        offset += count
-    if offset != len(unknown_files):
-        raise ValueError(
-            f"Alokasi percobaan unknown berjumlah {offset}, ditemukan {len(unknown_files)} foto."
-        )
-    return result
+    if not identity_folders:
+        raise ValueError("Setidaknya satu folder identitas diperlukan untuk alokasi unknown.")
+    return {
+        image: identity_folders[index % len(identity_folders)]
+        for index, image in enumerate(unknown_files)
+    }
 
 
 def run_trial(
@@ -405,7 +399,8 @@ def build_limitations(
     registrations: dict[str, dict[str, Any]],
 ) -> list[str]:
     limitations = [
-        "Sampel hanya empat identitas dan 10 foto per folder; hasil tidak mewakili populasi atau kondisi lapangan."
+        f"Sampel hanya {len(registrations)} identitas dan {EXPECTED_PHOTOS_PER_FOLDER} foto per folder; "
+        "hasil tidak mewakili populasi atau kondisi lapangan."
     ]
     unsupported_rows = [
         row
@@ -807,8 +802,17 @@ def format_metric(value: Any) -> str:
 
 def main() -> None:
     identity_folders, unknown_folders = validate_folders(DATASET_DIR)
-    unknown_files = sorted(path for path in unknown_folders[0].iterdir() if path.is_file())
+    unknown_files = sorted(
+        path
+        for folder in unknown_folders
+        for path in folder.iterdir()
+        if path.is_file()
+    )
     unknown_targets = assign_unknown_targets(unknown_files, identity_folders)
+    unknown_target_allocation = {
+        target_nim_for(folder): sum(target_folder == folder for target_folder in unknown_targets.values())
+        for folder in identity_folders
+    }
 
     settings_started = time.perf_counter()
     settings = get_settings()
@@ -907,13 +911,11 @@ def main() -> None:
         },
         "dataset": {
             "root": DATASET_DIR.relative_to(ROOT).as_posix(),
-            "folder_count": 5,
+            "folder_count": len(identity_folders) + len(unknown_folders),
             "photo_count": len(rows),
             "photo_count_per_identity_folder": EXPECTED_PHOTOS_PER_FOLDER,
-            "unknown_target_allocation": {
-                target_nim_for(folder): count
-                for folder, count in zip(identity_folders, UNKNOWN_TARGET_COUNTS, strict=True)
-            },
+            "unknown_folder_count": len(unknown_folders),
+            "unknown_target_allocation": unknown_target_allocation,
             "folder_to_target_nim": {
                 folder.name: target_nim_for(folder) for folder in identity_folders
             },
