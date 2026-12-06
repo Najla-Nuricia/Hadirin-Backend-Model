@@ -1,6 +1,63 @@
 """Pydantic schemas for lecturer authentication, dashboard, attendance list, and QR sessions."""
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+
+
+class DosenRegisterRequest(BaseModel):
+    """Payload for lecturer self-registration."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    nip: str = Field(
+        ...,
+        min_length=3,
+        max_length=30,
+        validation_alias=AliasChoices("nip", "staffId"),
+    )
+    nama: str = Field(
+        ...,
+        min_length=2,
+        max_length=120,
+        validation_alias=AliasChoices("nama", "name", "fullName"),
+    )
+    email: str = Field(..., min_length=3, max_length=150)
+    password: str = Field(..., min_length=6, max_length=128)
+    no_hp: str | None = Field(
+        default=None,
+        max_length=20,
+        validation_alias=AliasChoices("no_hp", "phoneNumber"),
+    )
+
+    @field_validator("nip", "nama")
+    @classmethod
+    def _strip_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field wajib diisi.")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def _normalize_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if "@" not in cleaned or " " in cleaned:
+            raise ValueError("Format email tidak valid.")
+        return cleaned
+
+    @field_validator("no_hp")
+    @classmethod
+    def _strip_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class DosenCheckEmailResponse(BaseModel):
+    """Availability check response for lecturer email registration."""
+
+    email: str
+    registered: bool
 
 
 class DosenLoginRequest(BaseModel):
@@ -32,6 +89,12 @@ class DosenLoginResponse(DosenProfileResponse):
     token: str
     access_token: str
     token_type: str = "bearer"
+
+
+class DosenRegisterResponse(DosenProfileResponse):
+    """Lecturer registration response returning created profile and message."""
+
+    message: str = "Registrasi dosen berhasil."
 
 
 class AttendanceCountsSummary(BaseModel):

@@ -5,14 +5,17 @@ from typing import Any
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import (
+    ConflictError,
+    ExternalServiceError,
     ForbiddenError,
     NotFoundError,
     UnauthorizedError,
 )
-from app.core.security import create_access_token
+from app.core.security import create_access_token, hash_password
 from app.db.repositories import AuthRepository, DosenRepository
 from app.schemas.dosen import (
     AttendanceCountsSummary,
+    DosenCheckEmailResponse,
     DosenDashboardResponse,
     DosenJadwalSummaryItem,
     DosenKehadiranListResponse,
@@ -22,6 +25,8 @@ from app.schemas.dosen import (
     DosenMatkulItem,
     DosenMatkulListResponse,
     DosenProfileResponse,
+    DosenRegisterRequest,
+    DosenRegisterResponse,
     DosenStudentAttendanceItem,
     DosenStudentDocument,
 )
@@ -104,6 +109,62 @@ class DosenService:
         self.dosen_repo = dosen_repo
         self.auth_repo = auth_repo
         self.settings = settings or get_settings()
+
+    def check_email_registered(self, email: str) -> DosenCheckEmailResponse:
+        """Check whether a lecturer email is already registered in `dosen`."""
+        cleaned = email.strip().lower()
+        return DosenCheckEmailResponse(
+            email=cleaned,
+            registered=bool(cleaned and self.dosen_repo.get_by_email(cleaned)),
+        )
+
+    def register(self, payload: DosenRegisterRequest) -> DosenRegisterResponse:
+        """Register a new lecturer in Supabase Auth and `dosen` table atomically."""
+        if self.auth_repo is None:
+            raise ExternalServiceError("Layanan autentikasi belum dikonfigurasi.")
+        if self.dosen_repo.get_by_nip(payload.nip):
+            raise ConflictError(
+                f"Dosen dengan NIP '{payload.nip}' sudah terdaftar.",
+                code="nip_already_registered",
+            )
+        if self.dosen_repo.get_by_email(payload.email):
+            raise ConflictError(
+                f"Email '{payload.email}' sudah terdaftar.",
+                code="email_already_registered",
+            )
+
+        # Ensure password passes security length/format checks before creating auth user.
+        hash_password(payload.password)
+
+        auth_user_id = self.auth_repo.create_auth_user(
+            email=payload.email,
+            password=payload.password,
+            user_metadata={"nip": payload.nip, "nama": payload.nama, "peran": "dosen"},
+        )
+
+        try:
+            created = self.dosen_repo.create(
+                {
+                    "nip": payload.nip,
+                    "nama": payload.nama,
+                    "email": payload.email,
+                    "no_hp": payload.no_hp,
+                    "auth_user_id": auth_user_id,
+                }
+            )
+            self.auth_repo.link_dosen_auth_user(auth_user_id, payload.nip)
+        except Exception:
+            try:
+                self.auth_repo.delete_auth_user(auth_user_id)
+            except Exception:
+                pass
+            raise
+
+        profile = build_dosen_profile(created)
+        return DosenRegisterResponse(
+            **profile.model_dump(),
+            message="Registrasi dosen berhasil.",
+        )
 
     def login(self, payload: DosenLoginRequest) -> DosenLoginResponse:
         """Authenticate lecturer exclusively via Supabase Auth and issue JWT."""
