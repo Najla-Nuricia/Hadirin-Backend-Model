@@ -4,15 +4,18 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import get_current_dosen, get_dosen_service
 from app.schemas.dosen import (
+    DosenCheckEmailResponse,
     DosenDashboardResponse,
     DosenKehadiranListResponse,
     DosenLoginRequest,
     DosenLoginResponse,
     DosenMatkulListResponse,
+    DosenRegisterRequest,
+    DosenRegisterResponse,
     DosenTestingToggleRequest,
     DosenTestingToggleResponse,
 )
@@ -20,6 +23,29 @@ from app.services.dosen_service import DosenService
 from app.services.testing_toggles import testing_toggles
 
 router = APIRouter(tags=["Dosen"])
+
+
+@router.get("/auth/dosen/check-email", response_model=DosenCheckEmailResponse, tags=["Authentication"])
+def check_dosen_email(
+    email: str = Query(..., min_length=1, description="Email dosen yang akan dicek."),
+    dosen_service: DosenService = Depends(get_dosen_service),
+) -> DosenCheckEmailResponse:
+    """Check whether a lecturer email is already registered."""
+    return dosen_service.check_email_registered(email)
+
+
+@router.post(
+    "/auth/dosen/register",
+    response_model=DosenRegisterResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Authentication"],
+)
+def register_dosen(
+    payload: DosenRegisterRequest,
+    dosen_service: DosenService = Depends(get_dosen_service),
+) -> DosenRegisterResponse:
+    """Register a new lecturer account linked to Supabase Auth and `dosen` table."""
+    return dosen_service.register(payload)
 
 
 @router.post("/auth/dosen/login", response_model=DosenLoginResponse, tags=["Authentication"])
