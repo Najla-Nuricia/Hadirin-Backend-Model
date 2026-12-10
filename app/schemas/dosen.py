@@ -162,6 +162,7 @@ class DosenStudentDocument(BaseModel):
 
     fileName: str
     path: str
+    dokumen_url: str | None = None
 
 
 class DosenStudentAttendanceItem(BaseModel):

@@ -12,7 +12,7 @@ from app.core.exceptions import (
     UnauthorizedError,
 )
 from app.core.security import create_access_token, hash_password
-from app.db.repositories import AuthRepository, DosenRepository
+from app.db.repositories import AuthRepository, DosenRepository, PengajuanRepository
 from app.schemas.dosen import (
     AttendanceCountsSummary,
     DosenCheckEmailResponse,
@@ -104,10 +104,12 @@ class DosenService:
         self,
         dosen_repo: DosenRepository,
         auth_repo: AuthRepository | None = None,
+        pengajuan_repo: PengajuanRepository | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.dosen_repo = dosen_repo
         self.auth_repo = auth_repo
+        self.pengajuan_repo = pengajuan_repo
         self.settings = settings or get_settings()
 
     def check_email_registered(self, email: str) -> DosenCheckEmailResponse:
@@ -381,6 +383,11 @@ class DosenService:
             if isinstance(pengajuan, list):
                 pengajuan = pengajuan[0] if pengajuan else {}
             dokumen_path = pengajuan.get("dokumen_path")
+            dokumen_url = (
+                self.pengajuan_repo.get_document_public_url(str(dokumen_path))
+                if dokumen_path and self.pengajuan_repo
+                else None
+            )
             jam_masuk = kehadiran.get("jam_masuk")
 
             students.append(
@@ -395,6 +402,7 @@ class DosenService:
                         DosenStudentDocument(
                             fileName=str(dokumen_path).rsplit("/", 1)[-1],
                             path=str(dokumen_path),
+                            dokumen_url=dokumen_url,
                         )
                         if dokumen_path
                         else None
