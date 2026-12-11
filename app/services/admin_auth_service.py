@@ -4,7 +4,7 @@ from typing import Any
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, UnauthorizedError
-from app.core.security import create_access_token, hash_password
+from app.core.security import create_access_token
 from app.db.repositories import AdminRepository, AuthRepository
 from app.schemas.admin_auth import (
     AdminChangeEmailRequest,
@@ -70,7 +70,6 @@ class AdminAuthService:
         if not self.auth_repo.verify_credentials(email, payload.current_password):
             raise BadRequestError("Password saat ini tidak sesuai.")
 
-        hash_password(payload.new_password)
         self.auth_repo.update_auth_password(self._resolve_auth_user_id(current_admin), payload.new_password)
         return MessageResponse(message="Password admin berhasil diubah.")
 

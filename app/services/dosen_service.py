@@ -222,7 +222,6 @@ class DosenService:
         if not self.auth_repo.verify_credentials(email, payload.current_password):
             raise BadRequestError("Password saat ini tidak sesuai.")
 
-        hash_password(payload.new_password)
         self.auth_repo.update_auth_password(auth_user_id, payload.new_password)
         return MessageResponse(message="Password berhasil diubah.")
 

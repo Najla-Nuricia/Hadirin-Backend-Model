@@ -125,7 +125,6 @@ class AuthService:
         if not self.auth_repo.verify_credentials(auth_email, payload.current_password):
             raise BadRequestError("Password saat ini tidak sesuai.")
 
-        hash_password(payload.new_password)
         self.auth_repo.update_auth_password(str(student["auth_user_id"]), payload.new_password)
         return MessageResponse(message="Password berhasil diubah.")
 
