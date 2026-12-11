@@ -234,7 +234,7 @@ class DosenRepository(BaseRepository):
         return self.fetch_rows_in(
             client=self.client,
             table="v_rekap_kehadiran",
-            columns="kehadiran_id, sesi_presensi_id, nim, status",
+            columns="kehadiran_id, sesi_presensi_id, nim, tanggal, status",
             filter_column="jadwal_id",
             values=jadwal_ids,
             order_by="kehadiran_id",

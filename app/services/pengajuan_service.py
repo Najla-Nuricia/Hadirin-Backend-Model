@@ -91,12 +91,12 @@ class PengajuanService:
             content=content,
             content_type=mime,
         )
-        signed_url = self.pengajuan_repo.get_document_signed_url(storage_path)
+        public_url = self.pengajuan_repo.get_document_public_url(storage_path)
 
         return DocumentUploadResponse(
             message="Dokumen surat izin berhasil diunggah.",
             dokumen_path=storage_path,
-            dokumen_url=signed_url,
+            dokumen_url=public_url,
             content_type=mime,
             size_bytes=len(content),
         )
@@ -358,7 +358,7 @@ class PengajuanService:
             matakuliah=matakuliah,
             tanggal=str(kehadiran["tanggal"])[:10] if kehadiran.get("tanggal") else None,
             dokumen_path=doc_path,
-            dokumen_url=self.pengajuan_repo.get_document_signed_url(doc_path),
+            dokumen_url=self.pengajuan_repo.get_document_public_url(doc_path),
             status_pengajuan=str(row.get("status_pengajuan") or "pending"),
             catatan_dosen=row.get("catatan_dosen"),
             created_at=row.get("created_at"),

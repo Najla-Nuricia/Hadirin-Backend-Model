@@ -1,11 +1,17 @@
 """Shared base repository helpers for Supabase DB and Storage operations."""
 
+import logging
 from typing import Any
 
 from supabase import Client
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ExternalServiceError
+
+logger = logging.getLogger(__name__)
+
+# Buckets already confirmed public during this process lifetime.
+_PUBLIC_BUCKETS: set[str] = set()
 
 
 class BaseRepository:
@@ -72,22 +78,30 @@ class BaseRepository:
         except Exception as exc:
             raise ExternalServiceError(f"Gagal mengunggah file ke storage ({bucket}): {exc}") from exc
 
-    def create_signed_url(
-        self,
-        bucket: str,
-        storage_path: str | None,
-        expires_in: int = 3600,
-    ) -> str | None:
-        """Generate a temporary signed URL for a private storage object."""
+    def ensure_public_bucket(self, bucket: str) -> None:
+        """Make a Storage bucket publicly readable so object links never expire."""
+        if bucket in _PUBLIC_BUCKETS:
+            return
+        try:
+            info = self.client.storage.get_bucket(bucket)
+            is_public = (
+                info.get("public", False)
+                if isinstance(info, dict)
+                else bool(getattr(info, "public", False))
+            )
+            if not is_public:
+                self.client.storage.update_bucket(bucket, {"public": True})
+        except Exception as exc:
+            logger.warning("Gagal menjadikan bucket '%s' publik: %s", bucket, exc)
+            return
+        _PUBLIC_BUCKETS.add(bucket)
+
+    def get_public_url(self, bucket: str, storage_path: str | None) -> str | None:
+        """Return a permanent public URL for an object in a public bucket."""
         if not storage_path:
             return None
-        try:
-            res = self.client.storage.from_(bucket).create_signed_url(storage_path, expires_in)
-            if isinstance(res, dict):
-                return res.get("signedURL") or res.get("signedUrl")
-            return None
-        except Exception:
-            return None
+        self.ensure_public_bucket(bucket)
+        return self.client.storage.from_(bucket).get_public_url(storage_path)
 
     def delete_from_bucket(self, bucket: str, paths: list[str]) -> None:
         """Remove storage objects cleanly; ignore empty lists."""

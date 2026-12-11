@@ -12,7 +12,7 @@ from app.core.exceptions import (
     UnauthorizedError,
 )
 from app.core.security import create_access_token, hash_password
-from app.db.repositories import AuthRepository, DosenRepository
+from app.db.repositories import AuthRepository, DosenRepository, PengajuanRepository
 from app.schemas.dosen import (
     AttendanceCountsSummary,
     DosenCheckEmailResponse,
@@ -32,7 +32,13 @@ from app.schemas.dosen import (
 )
 from app.services import common
 
-STATUS_KEYS: tuple[str, ...] = ("hadir", "izin", "sakit", "alfa")
+STATUS_KEYS: tuple[str, ...] = (
+    "hadir",
+    "izin",
+    "sakit",
+    "belum_absen",
+    "alfa",
+)
 
 
 def build_dosen_profile(row: dict[str, Any]) -> DosenProfileResponse:
@@ -55,12 +61,15 @@ def _new_counts() -> dict[str, int]:
 def _count_session_attendance(
     student_nims: list[str],
     status_by_nim: dict[str, str],
+    missing_status: str = "belum_absen",
 ) -> dict[str, int]:
-    """Count status across a class roster; students with no row count as `alfa`."""
+    """Count status across a roster, without treating a missing row as an absence."""
     counts = _new_counts()
     for nim in student_nims:
-        st = status_by_nim.get(nim, "alfa")
-        counts[st if st in counts else "alfa"] += 1
+        st = status_by_nim.get(nim, "")
+        if st not in ("hadir", "izin", "sakit"):
+            st = missing_status
+        counts[st] += 1
     return counts
 
 
@@ -71,7 +80,8 @@ def _add_counts(target: dict[str, int], source: dict[str, int]) -> None:
 
 def _build_summary(counts: dict[str, int]) -> AttendanceCountsSummary:
     total = sum(counts.values())
-    pct = round(counts["hadir"] / total * 100) if total else 0
+    finalized = total - counts["belum_absen"]
+    pct = round(counts["hadir"] / finalized * 100) if finalized else 0
     return AttendanceCountsSummary(**counts, total=total, persentase_kehadiran=pct)
 
 
@@ -104,10 +114,12 @@ class DosenService:
         self,
         dosen_repo: DosenRepository,
         auth_repo: AuthRepository | None = None,
+        pengajuan_repo: PengajuanRepository | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.dosen_repo = dosen_repo
         self.auth_repo = auth_repo
+        self.pengajuan_repo = pengajuan_repo
         self.settings = settings or get_settings()
 
     def check_email_registered(self, email: str) -> DosenCheckEmailResponse:
@@ -266,11 +278,14 @@ class DosenService:
         for sesi in sesi_rows:
             sesi_by_jadwal.setdefault(str(sesi["jadwal_id"]), []).append(sesi)
 
-        status_by_sesi: dict[str, dict[str, str]] = {}
+        status_by_sesi_tanggal: dict[tuple[str, str], dict[str, str]] = {}
         for k in kehadiran_rows:
-            status_by_sesi.setdefault(str(k["sesi_presensi_id"]), {})[str(k["nim"])] = str(
-                k.get("status") or "alfa"
-            )
+            tanggal = str(k.get("tanggal") or "")[:10]
+            if not tanggal:
+                continue
+            status_by_sesi_tanggal.setdefault(
+                (str(k["sesi_presensi_id"]), tanggal), {}
+            )[str(k["nim"])] = str(k.get("status") or "belum_absen")
 
         now = common.now_wib()
         today = now.date().isoformat()
@@ -289,18 +304,42 @@ class DosenService:
             sessions = sesi_by_jadwal.get(jid, [])
 
             counts = _new_counts()
+            jumlah_sesi = 0
+            today_is_scheduled = norm["hari"] == hari_ini
             for sesi in sessions:
+                sesi_id = str(sesi["id"])
+                recorded_dates = {
+                    tanggal
+                    for (stored_sesi_id, tanggal) in status_by_sesi_tanggal
+                    if stored_sesi_id == sesi_id
+                }
+                tanggal_sesi = (
+                    today
+                    if today_is_scheduled
+                    else max(recorded_dates, default=None)
+                )
+                if tanggal_sesi is None:
+                    continue
                 _add_counts(
                     counts,
-                    _count_session_attendance(student_nims, status_by_sesi.get(str(sesi["id"]), {})),
+                    _count_session_attendance(
+                        student_nims,
+                        status_by_sesi_tanggal.get((sesi_id, tanggal_sesi), {}),
+                        missing_status=common.missing_attendance_status(
+                            norm,
+                            tanggal_sesi,
+                            now,
+                        ),
+                    )
                 )
+                jumlah_sesi += 1
 
             jadwal_items.append(
                 DosenJadwalSummaryItem(
                     **norm,
                     hari_ini=(norm["hari"] == hari_ini),
                     jumlah_mahasiswa=len(student_nims),
-                    jumlah_sesi=len(sessions),
+                    jumlah_sesi=jumlah_sesi,
                     sesi_aktif_id=str(sessions[0]["id"]) if sessions else None,
                     ringkasan_kehadiran=_build_summary(counts),
                 )
@@ -318,7 +357,7 @@ class DosenService:
                 },
             )
             kelas_entry["jumlah_jadwal"] += 1
-            kelas_entry["jumlah_sesi"] += len(sessions)
+            kelas_entry["jumlah_sesi"] += jumlah_sesi
             _add_counts(kelas_counts.setdefault(cid, _new_counts()), counts)
             _add_counts(overall_counts, counts)
 
@@ -372,6 +411,11 @@ class DosenService:
             row for row in all_kehadiran if str(row.get("tanggal")) == effective_tanggal
         ]
         kehadiran_by_nim = {str(row["nim"]): row for row in kehadiran_rows}
+        missing_status = common.missing_attendance_status(
+            jadwal,
+            effective_tanggal,
+            common.now_wib(),
+        )
 
         students: list[DosenStudentAttendanceItem] = []
         for mahasiswa in mahasiswa_rows:
@@ -381,6 +425,11 @@ class DosenService:
             if isinstance(pengajuan, list):
                 pengajuan = pengajuan[0] if pengajuan else {}
             dokumen_path = pengajuan.get("dokumen_path")
+            dokumen_url = (
+                self.pengajuan_repo.get_document_public_url(str(dokumen_path))
+                if dokumen_path and self.pengajuan_repo
+                else None
+            )
             jam_masuk = kehadiran.get("jam_masuk")
 
             students.append(
@@ -388,13 +437,19 @@ class DosenService:
                     nim=nim,
                     name=str(mahasiswa.get("nama_lengkap") or ""),
                     className=jadwal["kelas"],
-                    status=str(kehadiran.get("status") or "alfa"),
+                    status=(
+                        str(kehadiran.get("status") or "").lower()
+                        if str(kehadiran.get("status") or "").lower()
+                        in ("hadir", "izin", "sakit")
+                        else missing_status
+                    ),
                     checkInTime=str(jam_masuk)[:5] if jam_masuk else None,
                     note=pengajuan.get("alasan") or kehadiran.get("catatan"),
                     document=(
                         DosenStudentDocument(
                             fileName=str(dokumen_path).rsplit("/", 1)[-1],
                             path=str(dokumen_path),
+                            dokumen_url=dokumen_url,
                         )
                         if dokumen_path
                         else None
@@ -406,6 +461,7 @@ class DosenService:
         counts = _count_session_attendance(
             [s.nim for s in students],
             {s.nim: s.status for s in students},
+            missing_status=missing_status,
         )
         return DosenKehadiranListResponse(
             jadwal_id=jadwal["jadwal_id"],

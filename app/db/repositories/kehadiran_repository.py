@@ -25,6 +25,18 @@ class KehadiranRepository(BaseRepository):
         res = query.execute()
         return res.data or []
 
+    def list_rekap_by_jadwal_ids(self, jadwal_ids: list[str]) -> list[dict[str, Any]]:
+        """Return class attendance rows for schedules, including other students."""
+        return self.fetch_rows_in(
+            client=self.client,
+            table="v_rekap_kehadiran",
+            columns="kehadiran_id, sesi_presensi_id, jadwal_id, nim, tanggal, status",
+            filter_column="jadwal_id",
+            values=jadwal_ids,
+            order_by="kehadiran_id",
+            page_size=self.settings.supabase_page_size,
+        )
+
     def get_rekap_by_kehadiran_id(self, kehadiran_id: str) -> dict[str, Any] | None:
         """Fetch a single attendance detail row from `v_rekap_kehadiran`."""
         res = (

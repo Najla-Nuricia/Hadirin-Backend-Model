@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     ml_weights_dir: Path = BASE_DIR / "ml" / "models" / "weights"
 
     # Supabase Storage buckets (hanya dokumen pengajuan yang masih dipakai)
+    # Bucket pengajuan harus public agar URL dokumen tidak butuh auth/kedaluwarsa.
     storage_bucket_pengajuan: str = "dokumen-pengajuan"
 
     # Admin & Dosen — kredensial diverifikasi Supabase Auth.

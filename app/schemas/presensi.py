@@ -17,9 +17,12 @@ class PresensiSummaryResponse(BaseModel):
 
 
 class PresensiHistoryItem(BaseModel):
-    """Normalized attendance history entry."""
+    """Normalized attendance history entry.
 
-    kehadiran_id: str
+    `kehadiran_id` is empty for a missed session that has no stored attendance row.
+    """
+
+    kehadiran_id: str | None = None
     sesi_presensi_id: str
     jadwal_id: str | None = None
     tanggal: str

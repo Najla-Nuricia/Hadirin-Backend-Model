@@ -9,7 +9,7 @@ JADWAL_TI3A = "33333333-0000-0000-0000-000000000001"
 JADWAL_DOSEN_LAIN = "33333333-0000-0000-0000-000000000002"
 JADWAL_TIDAK_ADA = "33333333-0000-0000-0000-00000000ffff"
 TANGGAL_SESI_SEED = "2026-10-06"
-STATUSES = ("hadir", "izin", "sakit", "alfa")
+STATUSES = ("hadir", "izin", "sakit", "belum_absen", "alfa")
 
 
 def test_dosen_login_returns_token_and_profile(client: TestClient) -> None:

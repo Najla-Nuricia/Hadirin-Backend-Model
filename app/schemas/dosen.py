@@ -103,6 +103,7 @@ class AttendanceCountsSummary(BaseModel):
     hadir: int = 0
     izin: int = 0
     sakit: int = 0
+    belum_absen: int = 0
     alfa: int = 0
     total: int = 0
     persentase_kehadiran: int = 0
@@ -162,6 +163,7 @@ class DosenStudentDocument(BaseModel):
 
     fileName: str
     path: str
+    dokumen_url: str | None = None
 
 
 class DosenStudentAttendanceItem(BaseModel):
@@ -170,7 +172,7 @@ class DosenStudentAttendanceItem(BaseModel):
     nim: str
     name: str
     className: str | None = None
-    status: str = "alfa"
+    status: str = "belum_absen"
     checkInTime: str | None = None
     note: str | None = None
     document: DosenStudentDocument | None = None

@@ -109,11 +109,13 @@ def get_dosen_repository(
 def get_dosen_service(
     dosen_repo: DosenRepository = Depends(get_dosen_repository),
     auth_repo: AuthRepository = Depends(get_auth_repository),
+    pengajuan_repo: PengajuanRepository = Depends(get_pengajuan_repository),
     settings: Settings = Depends(get_settings),
 ) -> DosenService:
     return DosenService(
         dosen_repo=dosen_repo,
         auth_repo=auth_repo,
+        pengajuan_repo=pengajuan_repo,
         settings=settings,
     )
 
