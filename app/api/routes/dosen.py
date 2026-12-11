@@ -7,7 +7,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import get_current_dosen, get_dosen_service
+from app.schemas.auth import MessageResponse
 from app.schemas.dosen import (
+    DosenChangePasswordRequest,
     DosenCheckEmailResponse,
     DosenDashboardResponse,
     DosenKehadiranListResponse,
@@ -55,6 +57,26 @@ def login_dosen(
 ) -> DosenLoginResponse:
     """Authenticate lecturer email and password and return a Bearer JWT token."""
     return dosen_service.login(payload)
+
+
+@router.put(
+    "/auth/dosen/change-password",
+    response_model=MessageResponse,
+    tags=["Authentication"],
+    summary="Ubah password dosen",
+    description=(
+        "Mengubah password dosen di **Supabase Auth** setelah memverifikasi password saat ini. "
+        "Wajib menggunakan Bearer token dosen.\n\n"
+        'Contoh request body:\n```json\n{"current_password": "dosen123", "new_password": "rahasia456", "confirm_password": "rahasia456"}\n```'
+    ),
+)
+def change_dosen_password(
+    payload: DosenChangePasswordRequest,
+    current_dosen: dict[str, Any] = Depends(get_current_dosen),
+    dosen_service: DosenService = Depends(get_dosen_service),
+) -> MessageResponse:
+    """Verify the current password and update the lecturer password in Supabase Auth."""
+    return dosen_service.change_password(current_dosen, payload)
 
 
 @router.get("/dosen/dashboard", response_model=DosenDashboardResponse)

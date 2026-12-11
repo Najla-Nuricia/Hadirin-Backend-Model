@@ -60,6 +60,30 @@ class DosenCheckEmailResponse(BaseModel):
     registered: bool
 
 
+class DosenChangePasswordRequest(BaseModel):
+    """Payload to change the authenticated lecturer's password."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    current_password: str = Field(
+        ...,
+        min_length=1,
+        max_length=128,
+        validation_alias=AliasChoices("current_password", "old_password", "oldPassword"),
+    )
+    new_password: str = Field(
+        ...,
+        min_length=6,
+        max_length=128,
+        validation_alias=AliasChoices("new_password", "newPassword"),
+    )
+    confirm_password: str | None = Field(
+        default=None,
+        max_length=128,
+        validation_alias=AliasChoices("confirm_password", "confirmPassword"),
+    )
+
+
 class DosenLoginRequest(BaseModel):
     """Credentials payload for lecturer sign-in."""
 

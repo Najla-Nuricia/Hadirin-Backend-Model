@@ -5,6 +5,7 @@ from typing import Any
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import (
+    BadRequestError,
     ConflictError,
     ExternalServiceError,
     ForbiddenError,
@@ -13,9 +14,11 @@ from app.core.exceptions import (
 )
 from app.core.security import create_access_token, hash_password
 from app.db.repositories import AuthRepository, DosenRepository, PengajuanRepository
+from app.schemas.auth import MessageResponse
 from app.schemas.dosen import (
     AttendanceCountsSummary,
     DosenCheckEmailResponse,
+    DosenChangePasswordRequest,
     DosenDashboardResponse,
     DosenJadwalSummaryItem,
     DosenKehadiranListResponse,
@@ -177,6 +180,34 @@ class DosenService:
             **profile.model_dump(),
             message="Registrasi dosen berhasil.",
         )
+
+    def change_password(
+        self,
+        dosen: dict[str, Any],
+        payload: DosenChangePasswordRequest,
+    ) -> MessageResponse:
+        """Verify the current password, then update the lecturer password in Supabase Auth."""
+        if self.auth_repo is None:
+            raise ExternalServiceError("Layanan autentikasi tidak tersedia.")
+        if payload.confirm_password is not None and (
+            payload.new_password != payload.confirm_password
+        ):
+            raise BadRequestError("Konfirmasi password baru tidak cocok.")
+        if payload.new_password == payload.current_password:
+            raise BadRequestError(
+                "Password baru tidak boleh sama dengan password saat ini."
+            )
+
+        email = str(dosen.get("email") or "")
+        auth_user_id = str(dosen.get("auth_user_id") or "")
+        if not email or not auth_user_id:
+            raise NotFoundError("Akun dosen tidak terhubung ke Supabase Auth.")
+        if not self.auth_repo.verify_credentials(email, payload.current_password):
+            raise BadRequestError("Password saat ini tidak sesuai.")
+
+        hash_password(payload.new_password)
+        self.auth_repo.update_auth_password(auth_user_id, payload.new_password)
+        return MessageResponse(message="Password berhasil diubah.")
 
     def login(self, payload: DosenLoginRequest) -> DosenLoginResponse:
         """Authenticate lecturer exclusively via Supabase Auth and issue JWT."""
