@@ -39,19 +39,6 @@ from app.services.testing_toggles import testing_toggles
 from app.services.face_recognition.face_service import FaceService
 
 
-def _parse_wib(value: Any) -> datetime | None:
-    """Parse a database timestamp into WIB, tolerating missing or invalid values."""
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=common.WIB)
-    return parsed.astimezone(common.WIB)
-
-
 def _scheduled_dates(
     jadwal: dict[str, Any],
     start_at: datetime | None,
@@ -139,7 +126,7 @@ class PresensiService:
         now = common.now_wib()
         today = now.date().isoformat()
         student_rows = self.kehadiran_repo.list_rekap_by_nim(nim)
-        student_start = _parse_wib(student.get("created_at"))
+        student_start = common.parse_wib(student.get("created_at"))
 
         jadwal_by_id: dict[str, dict[str, Any]] = {}
         sessions: list[dict[str, Any]] = []
@@ -183,7 +170,7 @@ class PresensiService:
 
             recorded = recorded_dates.get(sesi_id, set())
             candidate_dates = set(recorded)
-            schedule_start = _parse_wib(jadwal.get("created_at"))
+            schedule_start = common.parse_wib(jadwal.get("created_at"))
             start_at = max(
                 (value for value in (schedule_start, student_start) if value),
                 default=None,

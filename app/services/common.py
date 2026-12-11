@@ -71,14 +71,38 @@ def session_deadline(
     return session_end + ATTENDANCE_WINDOW_TOLERANCE
 
 
+def parse_wib(value: Any) -> datetime | None:
+    """Parse a database timestamp into WIB, tolerating missing or invalid values."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=WIB)
+    return parsed.astimezone(WIB)
+
+
 def missing_attendance_status(
     jadwal: dict[str, Any],
     tanggal_iso: str,
     now: datetime,
+    *,
+    created_at: datetime | None = None,
+    has_recorded_attendance: bool = False,
 ) -> str:
-    """Return `alfa` once a session date is past its attendance deadline."""
+    """Return `alfa` once a session date is past its attendance deadline.
+
+    Unrecorded sessions whose deadline already passed before `created_at`
+    (when the schedule or student did not exist yet) stay `belum_absen`.
+    """
     deadline = session_deadline(jadwal, tanggal_iso)
-    return "alfa" if deadline and now > deadline else "belum_absen"
+    if not deadline or now <= deadline:
+        return "belum_absen"
+    if created_at and created_at > deadline and not has_recorded_attendance:
+        return "belum_absen"
+    return "alfa"
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

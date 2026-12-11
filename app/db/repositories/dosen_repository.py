@@ -6,7 +6,7 @@ from app.core.exceptions import BadRequestError, ConflictError, ExternalServiceE
 from app.db.repositories.base import BaseRepository
 
 JADWAL_DOSEN_COLUMNS = (
-    "id, hari, semester, kelas_id, dosen_nip, sesi_mulai, sesi_selesai, "
+    "id, hari, semester, kelas_id, dosen_nip, sesi_mulai, sesi_selesai, created_at, "
     "kelas(id, nama, program_studi_kode), "
     "mata_kuliah(kode, nama, sks), "
     "ruangan(kode, nama)"
