@@ -1,6 +1,6 @@
 """Service for attendance summary, history, static room QR, GPS, and face check-in."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from app.core.config import Settings, get_settings
@@ -28,6 +28,7 @@ from app.schemas.presensi import (
 )
 from app.services import common
 from app.services.common import (
+    ATTENDANCE_WINDOW_TOLERANCE,
     STATUS_LABELS,
     WEEKDAY_TO_HARI,
     format_hhmm,
@@ -35,8 +36,6 @@ from app.services.common import (
 )
 from app.services.testing_toggles import testing_toggles
 from app.services.face_recognition.face_service import FaceService
-
-WINDOW_TOLERANCE = timedelta(hours=1)
 
 
 class PresensiService:
@@ -435,7 +434,11 @@ class PresensiService:
         end = datetime.combine(
             now.date(), datetime.strptime(selesai, "%H:%M").time(), tzinfo=common.WIB
         )
-        return start - WINDOW_TOLERANCE <= now <= end + WINDOW_TOLERANCE
+        return (
+            start - ATTENDANCE_WINDOW_TOLERANCE
+            <= now
+            <= end + ATTENDANCE_WINDOW_TOLERANCE
+        )
 
     def _validate_jadwal(
         self,

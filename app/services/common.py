@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from math import asin, cos, radians, sin, sqrt
 from typing import Any
 
+ATTENDANCE_WINDOW_TOLERANCE = timedelta(hours=1)
+
 WIB = timezone(timedelta(hours=7))
 
 HARI_ORDER: dict[str, int] = {
@@ -24,6 +26,7 @@ STATUS_LABELS: dict[str, str] = {
     "hadir": "Hadir",
     "izin": "Izin",
     "sakit": "Sakit",
+    "belum_absen": "Belum Absen",
     "alfa": "Alfa",
 }
 
