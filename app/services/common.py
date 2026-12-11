@@ -1,6 +1,6 @@
 """Shared normalization, timezone, and geometry helpers for service modules."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from math import asin, cos, radians, sin, sqrt
 from typing import Any
 
@@ -51,6 +51,34 @@ def format_time_range(start: str | None, end: str | None) -> str:
     if not start and not end:
         return "-"
     return f"{format_hhmm(start)} - {format_hhmm(end)}"
+
+
+def session_deadline(
+    jadwal: dict[str, Any],
+    tanggal_iso: str,
+) -> datetime | None:
+    """Return the moment a session date stops accepting attendance."""
+    end_time = format_hhmm(jadwal.get("end_time") or jadwal.get("jam_selesai"))
+    if end_time == "--:--":
+        return None
+
+    session_date = date.fromisoformat(tanggal_iso)
+    session_end = datetime.combine(
+        session_date,
+        datetime.strptime(end_time, "%H:%M").time(),
+        tzinfo=WIB,
+    )
+    return session_end + ATTENDANCE_WINDOW_TOLERANCE
+
+
+def missing_attendance_status(
+    jadwal: dict[str, Any],
+    tanggal_iso: str,
+    now: datetime,
+) -> str:
+    """Return `alfa` once a session date is past its attendance deadline."""
+    deadline = session_deadline(jadwal, tanggal_iso)
+    return "alfa" if deadline and now > deadline else "belum_absen"
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

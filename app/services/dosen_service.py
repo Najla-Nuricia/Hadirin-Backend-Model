@@ -1,6 +1,6 @@
 """Lecturer service: authentication, dashboard analytics, and session roster."""
 
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from app.core.config import Settings, get_settings
@@ -83,28 +83,6 @@ def _build_summary(counts: dict[str, int]) -> AttendanceCountsSummary:
     finalized = total - counts["belum_absen"]
     pct = round(counts["hadir"] / finalized * 100) if finalized else 0
     return AttendanceCountsSummary(**counts, total=total, persentase_kehadiran=pct)
-
-
-def _missing_attendance_status(
-    jadwal: dict[str, Any],
-    tanggal_iso: str,
-    now: datetime,
-) -> str:
-    """Resolve an unrecorded student's status for this exact scheduled date."""
-    end_time = common.format_hhmm(
-        jadwal.get("end_time") or jadwal.get("jam_selesai")
-    )
-    if end_time == "--:--":
-        return "belum_absen"
-
-    session_date = date.fromisoformat(tanggal_iso)
-    session_end = datetime.combine(
-        session_date,
-        datetime.strptime(end_time, "%H:%M").time(),
-        tzinfo=common.WIB,
-    )
-    deadline = session_end + common.ATTENDANCE_WINDOW_TOLERANCE
-    return "alfa" if now > deadline else "belum_absen"
 
 
 def _normalize_jadwal_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -347,7 +325,7 @@ class DosenService:
                     _count_session_attendance(
                         student_nims,
                         status_by_sesi_tanggal.get((sesi_id, tanggal_sesi), {}),
-                        missing_status=_missing_attendance_status(
+                        missing_status=common.missing_attendance_status(
                             norm,
                             tanggal_sesi,
                             now,
@@ -433,7 +411,7 @@ class DosenService:
             row for row in all_kehadiran if str(row.get("tanggal")) == effective_tanggal
         ]
         kehadiran_by_nim = {str(row["nim"]): row for row in kehadiran_rows}
-        missing_status = _missing_attendance_status(
+        missing_status = common.missing_attendance_status(
             jadwal,
             effective_tanggal,
             common.now_wib(),

@@ -1,6 +1,6 @@
 """Service for attendance summary, history, static room QR, GPS, and face check-in."""
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.core.config import Settings, get_settings
@@ -33,9 +33,42 @@ from app.services.common import (
     WEEKDAY_TO_HARI,
     format_hhmm,
     haversine_meters,
+    session_deadline,
 )
 from app.services.testing_toggles import testing_toggles
 from app.services.face_recognition.face_service import FaceService
+
+
+def _parse_wib(value: Any) -> datetime | None:
+    """Parse a database timestamp into WIB, tolerating missing or invalid values."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=common.WIB)
+    return parsed.astimezone(common.WIB)
+
+
+def _scheduled_dates(
+    jadwal: dict[str, Any],
+    start_at: datetime | None,
+    today: date,
+) -> list[str]:
+    """List weekly ISO dates for a schedule from its creation date to today."""
+    weekday = common.HARI_ORDER.get(str(jadwal.get("hari") or "").lower())
+    if weekday is None:
+        return []
+
+    start_date = start_at.date() if start_at else today
+    start_date += timedelta(days=(weekday - start_date.weekday()) % 7)
+    dates: list[str] = []
+    while start_date <= today:
+        dates.append(start_date.isoformat())
+        start_date += timedelta(days=7)
+    return dates
 
 
 class PresensiService:
@@ -56,17 +89,16 @@ class PresensiService:
         self.settings = settings or get_settings()
 
     def get_summary(self, nim: str) -> PresensiSummaryResponse:
-        """Compute attendance counts dynamically from `v_rekap_kehadiran`."""
+        """Count stored attendance plus sessions the student missed after the deadline."""
         student = self._get_student_or_404(nim)
-        rows = self.kehadiran_repo.list_rekap_by_nim(nim)
+        items = self._build_history_items(nim, student)
 
         counts = {"hadir": 0, "izin": 0, "sakit": 0, "alfa": 0}
-        for row in rows:
-            st = (row.get("status") or "").lower()
-            if st in counts:
-                counts[st] += 1
+        for item in items:
+            if item.status in counts:
+                counts[item.status] += 1
 
-        total = len(rows)
+        total = sum(counts.values())
         persentase = round((counts["hadir"] / total) * 100.0, 1) if total > 0 else 0.0
         return PresensiSummaryResponse(
             nim=nim,
@@ -85,44 +117,171 @@ class PresensiService:
         status_filter: str | None = None,
         limit: int | None = None,
     ) -> PresensiHistoryResponse:
-        """Fetch attendance history from `v_rekap_kehadiran`."""
-        self._get_student_or_404(nim)
-        rows = self.kehadiran_repo.list_rekap_by_nim(
+        """Return stored attendance rows plus missed sessions that became Alfa."""
+        student = self._get_student_or_404(nim)
+        items = self._build_history_items(nim, student)
+
+        if status_filter:
+            target = status_filter.strip().lower()
+            items = [item for item in items if item.status == target]
+
+        items.sort(key=lambda item: (item.tanggal, item.sesi_presensi_id), reverse=True)
+        if limit is not None:
+            items = items[:limit]
+        return PresensiHistoryResponse(data=items, total=len(items))
+
+    def _build_history_items(
+        self,
+        nim: str,
+        student: dict[str, Any],
+    ) -> list[PresensiHistoryItem]:
+        """Merge stored attendance rows with Alfa for ended sessions without a row."""
+        now = common.now_wib()
+        today = now.date().isoformat()
+        student_rows = self.kehadiran_repo.list_rekap_by_nim(nim)
+        student_start = _parse_wib(student.get("created_at"))
+
+        jadwal_by_id: dict[str, dict[str, Any]] = {}
+        sessions: list[dict[str, Any]] = []
+        class_rows: list[dict[str, Any]] = []
+        kelas_nama = self._extract_student_kelas_nama(student)
+        if kelas_nama:
+            jadwals = self.jadwal_repo.list_by_kelas_nama(kelas_nama)
+            jadwal_by_id = {
+                str(jadwal["id"]): jadwal
+                for jadwal in jadwals
+                if jadwal.get("id")
+            }
+            jadwal_ids = list(jadwal_by_id)
+            if jadwal_ids:
+                sessions = self.kehadiran_repo.list_sesi_by_jadwal_ids(jadwal_ids)
+                class_rows = self.kehadiran_repo.list_rekap_by_jadwal_ids(jadwal_ids)
+
+        items = [
+            self._stored_history_item(row, nim, jadwal_by_id, now)
+            for row in student_rows
+            if row.get("sesi_presensi_id")
+        ]
+        covered = {
+            (str(row["sesi_presensi_id"]), str(row.get("tanggal") or "")[:10])
+            for row in student_rows
+            if row.get("sesi_presensi_id")
+        }
+
+        recorded_dates: dict[str, set[str]] = {}
+        for row in class_rows:
+            tanggal = str(row.get("tanggal") or "")[:10]
+            if not tanggal or not row.get("sesi_presensi_id"):
+                continue
+            recorded_dates.setdefault(str(row["sesi_presensi_id"]), set()).add(tanggal)
+
+        for sesi in sessions:
+            sesi_id = str(sesi.get("id") or "")
+            jadwal = jadwal_by_id.get(str(sesi.get("jadwal_id") or ""))
+            if not sesi_id or not jadwal:
+                continue
+
+            recorded = recorded_dates.get(sesi_id, set())
+            candidate_dates = set(recorded)
+            schedule_start = _parse_wib(jadwal.get("created_at"))
+            start_at = max(
+                (value for value in (schedule_start, student_start) if value),
+                default=None,
+            )
+            candidate_dates.update(
+                _scheduled_dates(jadwal, start_at, now.date())
+            )
+
+            for tanggal in sorted(candidate_dates):
+                if tanggal > today:
+                    continue
+                if (sesi_id, tanggal) in covered:
+                    continue
+                try:
+                    deadline = session_deadline(jadwal, tanggal)
+                    status = common.missing_attendance_status(jadwal, tanggal, now)
+                except ValueError:
+                    continue
+                if deadline is None:
+                    continue
+                if start_at and start_at > deadline and tanggal not in recorded:
+                    continue
+                if status != "alfa":
+                    continue
+                items.append(
+                    self._synthetic_alfa_item(nim, student, jadwal, sesi_id, tanggal)
+                )
+
+        return items
+
+    def _stored_history_item(
+        self,
+        row: dict[str, Any],
+        nim: str,
+        jadwal_by_id: dict[str, dict[str, Any]],
+        now: datetime,
+    ) -> PresensiHistoryItem:
+        st = (row.get("status") or "hadir").lower()
+        if st not in ("hadir", "izin", "sakit", "alfa"):
+            st = "belum_absen"
+        tanggal = str(row.get("tanggal") or "")
+        jadwal = jadwal_by_id.get(str(row.get("jadwal_id") or ""))
+        if st == "alfa" and jadwal and tanggal:
+            try:
+                if common.missing_attendance_status(jadwal, tanggal, now) != "alfa":
+                    st = "belum_absen"
+            except ValueError:
+                pass
+
+        jam_masuk = format_hhmm(row.get("jam_masuk")) if row.get("jam_masuk") else "-"
+        matkul = str(row.get("matkul_nama") or "-")
+        return PresensiHistoryItem(
+            kehadiran_id=str(row["kehadiran_id"]) if row.get("kehadiran_id") else None,
+            sesi_presensi_id=str(row["sesi_presensi_id"]),
+            jadwal_id=str(row["jadwal_id"]) if row.get("jadwal_id") else None,
+            tanggal=tanggal,
+            date=tanggal,
+            matkul_nama=matkul,
+            courseName=matkul,
+            kelas_nama=row.get("kelas_nama"),
+            dosen_nama=row.get("dosen_nama"),
             nim=nim,
-            status_filter=status_filter,
-            limit=limit,
+            nama_mahasiswa=row.get("nama_mahasiswa"),
+            status=st,
+            status_label=STATUS_LABELS.get(st, st.title()),
+            jam_masuk=row.get("jam_masuk"),
+            time=jam_masuk,
+            catatan=row.get("catatan"),
+            status_pengajuan=row.get("status_pengajuan"),
+            jenis_pengajuan=row.get("jenis_pengajuan"),
         )
 
-        items: list[PresensiHistoryItem] = []
-        for row in rows:
-            st = (row.get("status") or "hadir").lower()
-            jam_masuk = format_hhmm(row.get("jam_masuk")) if row.get("jam_masuk") else "-"
-            kehadiran_id = str(row["kehadiran_id"])
-            tanggal = str(row.get("tanggal") or "")
-            matkul = str(row.get("matkul_nama") or "-")
-            items.append(
-                PresensiHistoryItem(
-                    kehadiran_id=kehadiran_id,
-                    sesi_presensi_id=str(row["sesi_presensi_id"]),
-                    jadwal_id=str(row["jadwal_id"]) if row.get("jadwal_id") else None,
-                    tanggal=tanggal,
-                    date=tanggal,
-                    matkul_nama=matkul,
-                    courseName=matkul,
-                    kelas_nama=row.get("kelas_nama"),
-                    dosen_nama=row.get("dosen_nama"),
-                    nim=nim,
-                    nama_mahasiswa=row.get("nama_mahasiswa"),
-                    status=st,
-                    status_label=STATUS_LABELS.get(st, st.title()),
-                    jam_masuk=row.get("jam_masuk"),
-                    time=jam_masuk,
-                    catatan=row.get("catatan"),
-                    status_pengajuan=row.get("status_pengajuan"),
-                    jenis_pengajuan=row.get("jenis_pengajuan"),
-                )
-            )
-        return PresensiHistoryResponse(data=items, total=len(items))
+    def _synthetic_alfa_item(
+        self,
+        nim: str,
+        student: dict[str, Any],
+        jadwal: dict[str, Any],
+        sesi_id: str,
+        tanggal: str,
+    ) -> PresensiHistoryItem:
+        matkul = str(jadwal.get("matkul_nama") or "-")
+        return PresensiHistoryItem(
+            kehadiran_id=None,
+            sesi_presensi_id=sesi_id,
+            jadwal_id=str(jadwal["id"]) if jadwal.get("id") else None,
+            tanggal=tanggal,
+            date=tanggal,
+            matkul_nama=matkul,
+            courseName=matkul,
+            kelas_nama=jadwal.get("kelas_nama"),
+            dosen_nama=jadwal.get("dosen_nama"),
+            nim=nim,
+            nama_mahasiswa=student.get("nama_lengkap"),
+            status="alfa",
+            status_label=STATUS_LABELS["alfa"],
+            jam_masuk=None,
+            time="-",
+        )
 
     def list_active_sessions(self, nim: str) -> ActiveSessionListResponse:
         """List persistent attendance sessions for the student's class today."""
