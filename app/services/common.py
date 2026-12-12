@@ -84,6 +84,25 @@ def parse_wib(value: Any) -> datetime | None:
     return parsed.astimezone(WIB)
 
 
+def academic_period(jadwal: dict[str, Any]) -> tuple[date, date] | None:
+    """Return inclusive semester dates, splitting the academic year evenly."""
+    year = jadwal.get("tahun_ajaran_data")
+    semester = jadwal.get("semester")
+    if not isinstance(year, dict) or semester not in ("ganjil", "genap"):
+        return None
+    if not year.get(f"semester_{semester}"):
+        return None
+    try:
+        start = date.fromisoformat(str(year["tanggal_mulai"]))
+        end = date.fromisoformat(str(year["tanggal_selesai"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if end < start:
+        return None
+    midpoint = start + timedelta(days=((end - start).days + 1) // 2)
+    return (start, midpoint - timedelta(days=1)) if semester == "ganjil" else (midpoint, end)
+
+
 def missing_attendance_status(
     jadwal: dict[str, Any],
     tanggal_iso: str,
@@ -97,6 +116,9 @@ def missing_attendance_status(
     Unrecorded sessions whose deadline already passed before `created_at`
     (when the schedule or student did not exist yet) stay `belum_absen`.
     """
+    period = academic_period(jadwal)
+    if period is None or not period[0] <= date.fromisoformat(tanggal_iso) <= period[1]:
+        return "belum_absen"
     deadline = session_deadline(jadwal, tanggal_iso)
     if not deadline or now <= deadline:
         return "belum_absen"
@@ -156,4 +178,3 @@ def build_student_profile_dict(
         "has_face_registered": face_sample_count > 0,
         "face_sample_count": face_sample_count,
     }
-

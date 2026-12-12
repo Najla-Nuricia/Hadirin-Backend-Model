@@ -9,7 +9,7 @@ JADWAL_DOSEN_COLUMNS = (
     "id, hari, semester, kelas_id, dosen_nip, sesi_mulai, sesi_selesai, created_at, "
     "kelas(id, nama, program_studi_kode), "
     "mata_kuliah(kode, nama, sks), "
-    "ruangan(kode, nama)"
+    "ruangan(kode, nama), tahun_ajaran!inner(status,tanggal_mulai,tanggal_selesai,semester_ganjil,semester_genap)"
 )
 
 SESI_PRESENSI_COLUMNS = (
@@ -114,7 +114,7 @@ class DosenRepository(BaseRepository):
         """List active-academic-year course schedules taught by the lecturer."""
         res = (
             self.client.table("jadwal_kuliah")
-            .select(f"{JADWAL_DOSEN_COLUMNS}, tahun_ajaran!inner(status)")
+            .select(JADWAL_DOSEN_COLUMNS)
             .eq("dosen_nip", dosen_nip)
             .eq("tahun_ajaran.status", "aktif")
             .execute()

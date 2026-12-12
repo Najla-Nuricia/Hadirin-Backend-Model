@@ -10,6 +10,12 @@ from app.services.presensi_service import PresensiService
 
 JADWAL = {
     "id": "jadwal-1",
+    "kelas_id": "kelas-1",
+    "semester": "ganjil",
+    "tahun_ajaran_data": {
+        "tanggal_mulai": "2026-09-01", "tanggal_selesai": "2027-08-31",
+        "semester_ganjil": True, "semester_genap": True,
+    },
     "hari": "senin",
     "jam_mulai": "09:00:00",
     "jam_selesai": "10:00:00",
@@ -100,6 +106,16 @@ def test_future_schedule_is_not_alfa(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert summary.alfa == 0
     assert summary.total_pertemuan == 0
+
+
+def test_schedule_for_another_class_with_the_same_name_is_not_alfa(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = _service(monkeypatch, datetime(2026, 12, 14, 12))
+    service.jadwal_repo.list_by_kelas_nama.return_value = [
+        {**JADWAL, "kelas_id": "another-class"}
+    ]
+    assert service.get_summary("001").alfa == 0
 
 
 def test_stored_alfa_is_not_counted_while_the_session_is_ongoing(

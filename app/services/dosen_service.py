@@ -143,6 +143,7 @@ def _normalize_jadwal_row(row: dict[str, Any]) -> dict[str, Any]:
         "end_time": str(row.get("jam_selesai") or (row.get("selesai") or {}).get("jam_selesai") or "")[:5],
         "room": ruangan.get("nama") or ruangan.get("kode"),
         "semester": row.get("semester"),
+        "tahun_ajaran_data": row.get("tahun_ajaran"),
         "created_at": str(row["created_at"]) if row.get("created_at") else None,
     }
 

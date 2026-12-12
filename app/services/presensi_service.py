@@ -43,13 +43,15 @@ def _scheduled_dates(
     jadwal: dict[str, Any],
     start_at: datetime | None,
     today: date,
+    period: tuple[date, date],
 ) -> list[str]:
     """List weekly ISO dates for a schedule from its creation date to today."""
     weekday = common.HARI_ORDER.get(str(jadwal.get("hari") or "").lower())
     if weekday is None:
         return []
 
-    start_date = start_at.date() if start_at else today
+    start_date = max(start_at.date() if start_at else today, period[0])
+    today = min(today, period[1])
     start_date += timedelta(days=(weekday - start_date.weekday()) % 7)
     dates: list[str] = []
     while start_date <= today:
@@ -137,7 +139,7 @@ class PresensiService:
             jadwal_by_id = {
                 str(jadwal["id"]): jadwal
                 for jadwal in jadwals
-                if jadwal.get("id")
+                if jadwal.get("id") and str(jadwal.get("kelas_id")) == str(student.get("kelas_id"))
             }
             jadwal_ids = list(jadwal_by_id)
             if jadwal_ids:
@@ -168,19 +170,22 @@ class PresensiService:
             if not sesi_id or not jadwal:
                 continue
 
+            period = common.academic_period(jadwal)
+            if period is None:
+                continue
             recorded = recorded_dates.get(sesi_id, set())
-            candidate_dates = set(recorded)
+            candidate_dates = {tanggal for tanggal in recorded if period[0].isoformat() <= tanggal <= period[1].isoformat()}
             schedule_start = common.parse_wib(jadwal.get("created_at"))
             start_at = max(
                 (value for value in (schedule_start, student_start) if value),
                 default=None,
             )
             candidate_dates.update(
-                _scheduled_dates(jadwal, start_at, now.date())
+                _scheduled_dates(jadwal, start_at, now.date(), period)
             )
 
             for tanggal in sorted(candidate_dates):
-                if tanggal > today:
+                if tanggal > today or not period[0].isoformat() <= tanggal <= period[1].isoformat():
                     continue
                 if (sesi_id, tanggal) in covered:
                     continue
@@ -642,4 +647,3 @@ class PresensiService:
 
     def _get_student_kelas_nama(self, nim: str) -> str | None:
         return self._extract_student_kelas_nama(self._get_student_or_404(nim))
-

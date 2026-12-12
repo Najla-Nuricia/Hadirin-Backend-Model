@@ -11,6 +11,15 @@ JADWAL = {
     "id": "jadwal-1",
     "dosen_nip": "nip-1",
     "kelas_id": "kelas-1",
+    "semester": "ganjil",
+    "tahun_ajaran": {
+        "tanggal_mulai": "2026-09-01", "tanggal_selesai": "2027-08-31",
+        "semester_ganjil": True, "semester_genap": True,
+    },
+    "tahun_ajaran_data": {
+        "tanggal_mulai": "2026-09-01", "tanggal_selesai": "2027-08-31",
+        "semester_ganjil": True, "semester_genap": True,
+    },
     "kelas": {"nama": "TI-3A"},
     "mata_kuliah": {"nama": "Basis Data", "kode": "TI301", "sks": 3},
     "ruangan": {"nama": "Lab 1"},
