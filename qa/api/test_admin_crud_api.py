@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.api.deps import get_admin_master_data_service
 from app.core.config import get_settings
+from app.core.exceptions import ConflictError
 from app.services.admin_master_data_service import AdminMasterDataService
 
 from .conftest import (
@@ -222,7 +223,7 @@ def test_create_dosen_uses_default_password_and_links_auth_user(
     assert dosen_repo.get_by_nip("199001012015011002") is not None
 
 
-def test_create_dosen_without_email_uses_synthetic_address(
+def test_create_dosen_without_email_is_rejected(
     crud_api: TestClient, admin_headers: dict[str, str], auth_repo: FakeAuthRepo
 ) -> None:
     response = crud_api.post(
@@ -231,9 +232,8 @@ def test_create_dosen_without_email_uses_synthetic_address(
         headers=admin_headers,
     )
 
-    assert response.status_code == 201, response.text
-    assert auth_repo.created[0]["email"] == "199001012015011003@hadirin.local"
-    assert response.json()["data"].get("email") is None
+    assert response.status_code == 422, response.text
+    assert auth_repo.created == []
 
 
 def test_create_dosen_rolls_back_auth_user_when_insert_fails(
@@ -252,7 +252,7 @@ def test_create_dosen_rolls_back_auth_user_when_insert_fails(
 
     response = client.post(
         "/admin/dosen",
-        json={"nip": "199001012015011004", "nama": "Gagal Simpan"},
+        json={"nip": "199001012015011004", "nama": "Gagal Simpan", "email": "gagal@example.com"},
         headers=admin_headers,
     )
 
@@ -310,12 +310,64 @@ def test_dosen_update_syncs_auth_email(
     assert auth_repo.updated_emails == [("auth-existing", "budi.baru@polinema.ac.id")]
 
 
+def test_dosen_update_auth_failure_does_not_save_profile(
+    crud_api: TestClient, admin_headers: dict[str, str], auth_repo: FakeAuthRepo, dosen_repo: FakeDosenWriteRepo
+) -> None:
+    def fail_auth(auth_user_id: str, new_email: str) -> None:
+        raise ConflictError("Email sudah digunakan oleh akun lain.")
+
+    auth_repo.update_auth_email = fail_auth
+    response = crud_api.put(
+        "/admin/dosen/198501012010121001",
+        json={"nip": "198501012010121001", "nama": "Nama Baru", "email": "baru@example.com"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 409, response.text
+    row = dosen_repo.get_by_nip("198501012010121001")
+    assert row["email"] == "budi@polinema.ac.id"
+    assert row["nama"] == "Budi Santoso"
+
+
+def test_dosen_update_retries_auth_even_if_email_unchanged(
+    crud_api: TestClient, admin_headers: dict[str, str], auth_repo: FakeAuthRepo
+) -> None:
+    response = crud_api.put(
+        "/admin/dosen/198501012010121001",
+        json={"nip": "198501012010121001", "nama": "Budi Santoso", "email": "budi@polinema.ac.id"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert auth_repo.updated_emails == [("auth-existing", "budi@polinema.ac.id")]
+
+
+def test_dosen_update_rejects_duplicate_email(crud_api, admin_headers, dosen_repo) -> None:
+    dosen_repo.rows.append({"nip": "123", "nama": "Lain", "email": "LAIN@example.com"})
+    response = crud_api.put(
+        "/admin/dosen/198501012010121001",
+        json={"nip": "198501012010121001", "nama": "Budi Santoso", "email": "lain@example.com"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 409, response.text
+    assert dosen_repo.get_by_nip("198501012010121001")["email"] == "budi@polinema.ac.id"
+
+
+@pytest.mark.parametrize("email", ["", "  ", "a@b", "a b@example.com"])
+@pytest.mark.parametrize("method,path", [("post", "/admin/dosen"), ("put", "/admin/dosen/198501012010121001")])
+def test_dosen_rejects_invalid_email(crud_api, admin_headers, email, method, path) -> None:
+    response = getattr(crud_api, method)(
+        path,
+        json={"nip": "198501012010121001", "nama": "Budi Santoso", "email": email},
+        headers=admin_headers,
+    )
+    assert response.status_code == 422, response.text
+
+
 def test_dosen_duplicate_nip_and_email_conflict(
     crud_api: TestClient, admin_headers: dict[str, str]
 ) -> None:
     duplicate_nip = crud_api.post(
         "/admin/dosen",
-        json={"nip": "198501012010121001", "nama": "Duplikat"},
+        json={"nip": "198501012010121001", "nama": "Duplikat", "email": "lain@example.com"},
         headers=admin_headers,
     )
     assert duplicate_nip.status_code == 409, duplicate_nip.text

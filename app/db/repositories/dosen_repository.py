@@ -34,10 +34,11 @@ class DosenRepository(BaseRepository):
 
     def get_by_email(self, email: str) -> dict[str, Any] | None:
         """Fetch lecturer profile by lowercase email."""
+        pattern = email.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         res = (
             self.client.table("dosen")
             .select(DOSEN_COLUMNS)
-            .eq("email", email.strip().lower())
+            .ilike("email", pattern)
             .limit(1)
             .execute()
         )
@@ -260,5 +261,3 @@ class DosenRepository(BaseRepository):
             query = query.eq("tanggal", tanggal_iso)
         res = query.order("nim").execute()
         return res.data or []
-
-
