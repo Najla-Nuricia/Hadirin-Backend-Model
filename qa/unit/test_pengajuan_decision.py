@@ -286,6 +286,33 @@ def test_lecturer_roster_derives_status_from_pengajuan(
 
     assert response.students[0].status == expected
     assert response.students[0].pengajuan_id == "pengajuan-1"
+    assert getattr(response.summary, expected) == 1
+    assert response.summary.belum_absen == 0
+
+
+@pytest.mark.parametrize(
+    ("stored_status", "expected"),
+    [("alfa", "alfa"), ("hadir", "hadir")],
+)
+def test_dashboard_counts_rejected_requests_before_deadline(
+    monkeypatch: pytest.MonkeyPatch, stored_status: str, expected: str
+) -> None:
+    monkeypatch.setattr(
+        common, "now_wib", lambda: datetime(2026, 12, 7, 9, 30, tzinfo=common.WIB)
+    )
+    repo = MagicMock()
+    repo.list_active_jadwal.return_value = [JADWAL]
+    repo.list_students_by_kelas_ids.return_value = [{"nim": "001", "kelas_id": "kelas-1"}]
+    repo.list_sesi_by_jadwal_ids.return_value = [{"id": "sesi-1", "jadwal_id": "jadwal-1"}]
+    repo.list_rekap_by_jadwal_ids.return_value = [{
+        "nim": "001", "sesi_presensi_id": "sesi-1", "tanggal": "2026-12-07",
+        "status": stored_status, "status_pengajuan": "ditolak", "jenis_pengajuan": "izin",
+    }]
+    dashboard = DosenService(dosen_repo=repo, settings=MagicMock()).get_dashboard({"nip": "nip-1"})
+    for summary in (dashboard.ringkasan_kehadiran, dashboard.kelas[0].ringkasan_kehadiran,
+                    dashboard.jadwal[0].ringkasan_kehadiran):
+        assert getattr(summary, expected) == 1
+        assert summary.belum_absen == 0
 
 
 @pytest.mark.parametrize(

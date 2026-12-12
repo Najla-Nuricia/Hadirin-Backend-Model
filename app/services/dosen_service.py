@@ -102,7 +102,7 @@ def _count_session_attendance(
     counts = _new_counts()
     for nim in student_nims:
         st = status_by_nim.get(nim, "")
-        if st not in ("hadir", "izin", "sakit"):
+        if st not in STATUS_KEYS:
             st = (
                 missing_status_by_nim.get(nim, missing_status)
                 if missing_status_by_nim is not None
@@ -351,14 +351,14 @@ class DosenService:
         for sesi in sesi_rows:
             sesi_by_jadwal.setdefault(str(sesi["jadwal_id"]), []).append(sesi)
 
-        status_by_sesi_tanggal: dict[tuple[str, str], dict[str, str]] = {}
+        status_by_sesi_tanggal: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
         for k in kehadiran_rows:
             tanggal = str(k.get("tanggal") or "")[:10]
             if not tanggal:
                 continue
             status_by_sesi_tanggal.setdefault(
                 (str(k["sesi_presensi_id"]), tanggal), {}
-            )[str(k["nim"])] = str(k.get("status") or "belum_absen")
+            )[str(k["nim"])] = k
 
         now = common.now_wib()
         today = now.date().isoformat()
@@ -409,11 +409,23 @@ class DosenService:
                     )
                     for nim in student_nims
                 }
+                resolved_statuses = {
+                    nim: _attendance_status_for_student(
+                        {
+                            "status_pengajuan": attendance.get("status_pengajuan"),
+                            "jenis": attendance.get("jenis_pengajuan"),
+                        },
+                        str(attendance.get("status") or ""),
+                        missing_by_nim[nim],
+                    )
+                    for nim, attendance in session_statuses.items()
+                    if nim in missing_by_nim
+                }
                 _add_counts(
                     counts,
                     _count_session_attendance(
                         student_nims,
-                        session_statuses,
+                        resolved_statuses,
                         missing_status_by_nim=missing_by_nim,
                     ),
                 )
