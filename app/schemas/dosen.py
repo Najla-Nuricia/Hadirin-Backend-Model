@@ -1,5 +1,7 @@
 """Pydantic schemas for lecturer authentication, dashboard, attendance list, and QR sessions."""
 
+from datetime import date
+
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
@@ -149,6 +151,8 @@ class DosenJadwalSummaryItem(BaseModel):
     end_time: str = ""
     room: str | None = None
     semester: str | int | None = None
+    tanggal_mulai: date | None = None
+    tanggal_selesai: date | None = None
     hari_ini: bool = False
     jumlah_mahasiswa: int = 0
     jumlah_sesi: int = 0
@@ -180,6 +184,7 @@ class DosenDashboardResponse(BaseModel):
     ringkasan_kehadiran: AttendanceCountsSummary
     kelas: list[DosenKelasSummaryItem]
     jadwal: list[DosenJadwalSummaryItem]
+    jadwal_kalender: list[DosenJadwalSummaryItem] = Field(default_factory=list)
 
 
 class DosenStudentDocument(BaseModel):
@@ -253,4 +258,3 @@ class DosenTestingToggleResponse(BaseModel):
 
     dosen_nip: str
     location_bypass: bool
-

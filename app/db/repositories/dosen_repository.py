@@ -122,6 +122,16 @@ class DosenRepository(BaseRepository):
         rows = res.data or []
         return self._attach_slot_times(rows)
 
+    def list_jadwal_kalender(self, dosen_nip: str) -> list[dict[str, Any]]:
+        """List schedules across academic years for the selected calendar date."""
+        res = (
+            self.client.table("jadwal_kuliah")
+            .select(JADWAL_DOSEN_COLUMNS)
+            .eq("dosen_nip", dosen_nip)
+            .execute()
+        )
+        return self._attach_slot_times(res.data or [])
+
     def list_matkul_options(
         self,
         dosen_nip: str,

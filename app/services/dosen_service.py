@@ -432,9 +432,12 @@ class DosenService:
                 )
                 jumlah_sesi += 1
 
+            period = common.academic_period(norm)
             jadwal_items.append(
                 DosenJadwalSummaryItem(
                     **norm,
+                    tanggal_mulai=period[0] if period is not None else None,
+                    tanggal_selesai=period[1] if period is not None else None,
                     hari_ini=(norm["hari"] == hari_ini),
                     jumlah_mahasiswa=len(student_nims),
                     jumlah_sesi=jumlah_sesi,
@@ -460,6 +463,18 @@ class DosenService:
             _add_counts(overall_counts, counts)
 
         jadwal_items.sort(key=lambda item: (item.day_of_week or 0, item.start_time))
+        calendar_by_id = {item.jadwal_id: item for item in jadwal_items}
+        for row in self.dosen_repo.list_jadwal_kalender(nip):
+            norm = _normalize_jadwal_row(row)
+            if norm["jadwal_id"] in calendar_by_id:
+                continue
+            period = common.academic_period(norm)
+            calendar_by_id[norm["jadwal_id"]] = DosenJadwalSummaryItem(
+                **norm,
+                tanggal_mulai=period[0] if period else None,
+                tanggal_selesai=period[1] if period else None,
+                ringkasan_kehadiran=_build_summary(_new_counts()),
+            )
         kelas_list = sorted(
             (
                 DosenKelasSummaryItem(
@@ -481,6 +496,7 @@ class DosenService:
             ringkasan_kehadiran=_build_summary(overall_counts),
             kelas=kelas_list,
             jadwal=jadwal_items,
+            jadwal_kalender=list(calendar_by_id.values()),
         )
 
     def get_jadwal_kehadiran(
