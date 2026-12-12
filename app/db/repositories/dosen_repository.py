@@ -251,7 +251,8 @@ class DosenRepository(BaseRepository):
             self.client.table("kehadiran")
             .select(
                 "nim, tanggal, status, jam_masuk, catatan, "
-                "pengajuan_ketidakhadiran(alasan, dokumen_path, status_pengajuan)"
+                "pengajuan_ketidakhadiran(id, jenis, alasan, dokumen_path, "
+                "status_pengajuan)"
             )
             .eq("sesi_presensi_id", sesi_id)
         )

@@ -156,6 +156,20 @@ class KehadiranRepository(BaseRepository):
             raise ExternalServiceError("Gagal menyimpan data kehadiran.")
         return row
 
+    def update_kehadiran_by_id(
+        self,
+        kehadiran_id: str,
+        fields: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Update one attendance row and return the stored values."""
+        res = (
+            self.client.table("kehadiran")
+            .update(fields)
+            .eq("id", kehadiran_id)
+            .execute()
+        )
+        return self.first_or_none(res.data)
+
     def delete_kehadiran_by_id(self, kehadiran_id: str) -> bool:
         """Delete an attendance row by UUID."""
         res = self.client.table("kehadiran").delete().eq("id", kehadiran_id).execute()

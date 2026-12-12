@@ -9,6 +9,7 @@ from uuid import uuid4
 from app.core.exceptions import (
     BadRequestError,
     ConflictError,
+    ExternalServiceError,
     ForbiddenError,
     NotFoundError,
 )
@@ -21,6 +22,7 @@ from app.db.repositories import (
 from app.schemas.auth import MessageResponse
 from app.schemas.pengajuan import (
     DocumentUploadResponse,
+    PengajuanDecisionResponse,
     PengajuanItem,
     PengajuanListResponse,
     PengajuanMutationResponse,
@@ -264,6 +266,106 @@ class PengajuanService:
                 self.kehadiran_repo.delete_kehadiran_by_id(str(kehadiran_id))
 
         return MessageResponse(message="Pengajuan berhasil dihapus.")
+
+    def decide_pengajuan(
+        self,
+        pengajuan_id: str,
+        nip: str,
+        keputusan: str,
+        catatan: str | None = None,
+    ) -> PengajuanDecisionResponse:
+        """Store a lecturer decision and derive the attendance status from it."""
+        row = self.pengajuan_repo.get_by_id(pengajuan_id)
+        if not row:
+            raise NotFoundError("Pengajuan tidak ditemukan.")
+
+        kehadiran = row.get("kehadiran") or {}
+        sesi = kehadiran.get("sesi_presensi") or {}
+        jadwal_id = sesi.get("jadwal_id")
+        jadwal = self.jadwal_repo.get_by_id(str(jadwal_id)) if jadwal_id else None
+        if not jadwal:
+            raise NotFoundError("Jadwal pengajuan tidak ditemukan.")
+        if str(jadwal.get("dosen_nip")) != nip:
+            raise ForbiddenError("Pengajuan ini bukan untuk jadwal Anda.")
+
+        current = str(row.get("status_pengajuan") or "pending")
+        stored_status = str(kehadiran.get("status") or "").lower()
+        derived_status = (
+            "hadir"
+            if stored_status == "hadir"
+            else self._derived_attendance_status(
+                str(row.get("jenis") or "izin"),
+                keputusan,
+            )
+        )
+        if current == keputusan:
+            return PengajuanDecisionResponse(
+                message="Keputusan pengajuan sudah tersimpan.",
+                id=str(row["id"]),
+                kehadiran_id=str(row["kehadiran_id"]),
+                status_pengajuan=keputusan,
+                status_kehadiran=derived_status,
+                catatan_dosen=row.get("catatan_dosen"),
+                diputus_oleh=str(row.get("diputus_oleh") or nip),
+            )
+        if current != "pending":
+            raise ConflictError("Pengajuan ini sudah diputuskan.")
+
+        cleaned_catatan = (catatan or "").strip() or None
+        updated = self.pengajuan_repo.update_by_id(
+            pengajuan_id,
+            {
+                "status_pengajuan": keputusan,
+                "diputus_oleh": nip,
+                "catatan_dosen": cleaned_catatan,
+            },
+        )
+        if not updated:
+            raise NotFoundError("Pengajuan tidak ditemukan.")
+
+        kehadiran_id = str(row["kehadiran_id"])
+        if derived_status != stored_status:
+            try:
+                self.kehadiran_repo.update_kehadiran_by_id(
+                    kehadiran_id,
+                    {"status": derived_status},
+                )
+            except Exception as exc:
+                self._revert_decision(pengajuan_id)
+                raise ExternalServiceError(
+                    "Gagal menyimpan status presensi dari keputusan pengajuan."
+                ) from exc
+
+        return PengajuanDecisionResponse(
+            message="Keputusan pengajuan berhasil disimpan.",
+            id=str(row["id"]),
+            kehadiran_id=kehadiran_id,
+            status_pengajuan=keputusan,
+            status_kehadiran=derived_status,
+            catatan_dosen=cleaned_catatan,
+            diputus_oleh=nip,
+        )
+
+    @staticmethod
+    def _derived_attendance_status(jenis: str, keputusan: str) -> str:
+        """Approved leave keeps its type; a rejection becomes Alfa."""
+        if keputusan == "ditolak":
+            return "alfa"
+        normalized = jenis.strip().lower()
+        return normalized if normalized in ("izin", "sakit") else "izin"
+
+    def _revert_decision(self, pengajuan_id: str) -> None:
+        try:
+            self.pengajuan_repo.update_by_id(
+                pengajuan_id,
+                {
+                    "status_pengajuan": "pending",
+                    "diputus_oleh": None,
+                    "catatan_dosen": None,
+                },
+            )
+        except Exception:
+            pass
 
     def _resolve_sesi(
         self,

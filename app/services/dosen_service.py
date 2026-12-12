@@ -72,6 +72,26 @@ def _effective_start(
     )
 
 
+def _attendance_status_for_student(
+    pengajuan: dict[str, Any],
+    stored_status: str,
+    missing_status: str,
+) -> str:
+    """Derive the visible status from the decision, then fall back to stored data."""
+    normalized = str(stored_status or "").lower()
+    if normalized == "hadir":
+        return "hadir"
+    pengajuan_status = str(pengajuan.get("status_pengajuan") or "").lower()
+    jenis = str(pengajuan.get("jenis") or "").lower()
+    if pengajuan_status == "ditolak":
+        return "alfa"
+    if pengajuan_status == "diterima" and jenis in ("izin", "sakit"):
+        return jenis
+    if normalized in ("izin", "sakit"):
+        return normalized
+    return missing_status
+
+
 def _count_session_attendance(
     student_nims: list[str],
     status_by_nim: dict[str, str],
@@ -512,11 +532,10 @@ class DosenService:
                     nim=nim,
                     name=str(mahasiswa.get("nama_lengkap") or ""),
                     className=jadwal["kelas"],
-                    status=(
-                        str(kehadiran.get("status") or "").lower()
-                        if str(kehadiran.get("status") or "").lower()
-                        in ("hadir", "izin", "sakit")
-                        else student_missing
+                    status=_attendance_status_for_student(
+                        pengajuan,
+                        str(kehadiran.get("status") or ""),
+                        student_missing,
                     ),
                     checkInTime=str(jam_masuk)[:5] if jam_masuk else None,
                     note=pengajuan.get("alasan") or kehadiran.get("catatan"),
@@ -528,6 +547,9 @@ class DosenService:
                         )
                         if dokumen_path
                         else None
+                    ),
+                    pengajuan_id=(
+                        str(pengajuan["id"]) if pengajuan.get("id") else None
                     ),
                     pengajuan_status=pengajuan.get("status_pengajuan"),
                 )

@@ -200,6 +200,7 @@ class DosenStudentAttendanceItem(BaseModel):
     checkInTime: str | None = None
     note: str | None = None
     document: DosenStudentDocument | None = None
+    pengajuan_id: str | None = None
     pengajuan_status: str | None = None
 
 

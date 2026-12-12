@@ -209,16 +209,27 @@ class PresensiService:
         now: datetime,
     ) -> PresensiHistoryItem:
         st = (row.get("status") or "hadir").lower()
-        if st not in ("hadir", "izin", "sakit", "alfa"):
-            st = "belum_absen"
+        pengajuan_status = str(row.get("status_pengajuan") or "").lower()
+        jenis_pengajuan = str(row.get("jenis_pengajuan") or "").lower()
+        if st == "hadir":
+            pass
+        elif pengajuan_status == "ditolak":
+            st = "alfa"
+        elif pengajuan_status == "diterima" and jenis_pengajuan in ("izin", "sakit"):
+            st = jenis_pengajuan
+        else:
+            if st not in ("hadir", "izin", "sakit", "alfa"):
+                st = "belum_absen"
+            tanggal = str(row.get("tanggal") or "")
+            jadwal = jadwal_by_id.get(str(row.get("jadwal_id") or ""))
+            if st == "alfa" and jadwal and tanggal:
+                try:
+                    if common.missing_attendance_status(jadwal, tanggal, now) != "alfa":
+                        st = "belum_absen"
+                except ValueError:
+                    pass
         tanggal = str(row.get("tanggal") or "")
         jadwal = jadwal_by_id.get(str(row.get("jadwal_id") or ""))
-        if st == "alfa" and jadwal and tanggal:
-            try:
-                if common.missing_attendance_status(jadwal, tanggal, now) != "alfa":
-                    st = "belum_absen"
-            except ValueError:
-                pass
 
         jam_masuk = format_hhmm(row.get("jam_masuk")) if row.get("jam_masuk") else "-"
         matkul = str(row.get("matkul_nama") or "-")
