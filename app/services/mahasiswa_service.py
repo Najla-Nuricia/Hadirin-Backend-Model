@@ -137,15 +137,13 @@ class MahasiswaService:
         return fields
 
     def _resolve_kelas_id(self, kelas_id: str | None, kelas_name: str | None) -> str:
-        if kelas_id:
-            kelas = self.mahasiswa_repo.get_kelas_by_id(kelas_id)
-            if not kelas:
-                raise BadRequestError(f"Kelas dengan ID '{kelas_id}' tidak ditemukan.")
-            return kelas["id"]
-        if kelas_name:
-            kelas = self.mahasiswa_repo.get_kelas_by_name(kelas_name)
-            if not kelas:
-                raise BadRequestError(f"Kelas '{kelas_name}' tidak ditemukan di database.")
-            return kelas["id"]
-        raise BadRequestError("Informasi kelas wajib valid.")
-
+        if not kelas_id and not kelas_name:
+            raise BadRequestError("Informasi kelas wajib valid.")
+        kelas = (
+            self.mahasiswa_repo.get_kelas_by_id(kelas_id)
+            if kelas_id
+            else self.mahasiswa_repo.get_active_kelas_by_name(kelas_name)
+        )
+        if not kelas or (kelas.get("tahun_ajaran") or {}).get("status") != "aktif":
+            raise BadRequestError("Kelas harus berasal dari tahun ajaran aktif.")
+        return str(kelas["id"])
