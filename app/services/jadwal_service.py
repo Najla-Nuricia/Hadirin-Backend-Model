@@ -1,5 +1,6 @@
 """Service for student course schedules (`v_jadwal_lengkap`) and dynamic reminders."""
 
+from datetime import timedelta
 from typing import Any
 
 from app.core.exceptions import NotFoundError
@@ -13,6 +14,7 @@ from app.schemas.jadwal import (
 from app.services.common import (
     HARI_ORDER,
     WEEKDAY_TO_HARI,
+    academic_period,
     format_hhmm,
     format_time_range,
     now_wib,
@@ -39,15 +41,23 @@ class JadwalService:
         day_of_week: int | None = None,
     ) -> JadwalListResponse:
         """Return class schedules from `v_jadwal_lengkap` matching the student's class."""
-        kelas_nama = self._resolve_student_kelas_nama(nim)
-        if not kelas_nama:
-            return JadwalListResponse(data=[], total=0, kelas=None)
+        student = self.mahasiswa_repo.get_by_nim(nim)
+        if not student:
+            raise NotFoundError(f"Mahasiswa dengan NIM '{nim}' tidak ditemukan.")
+        kelas = student.get("kelas") or {}
+        if isinstance(kelas, list):
+            kelas = kelas[0] if kelas else {}
+        kelas_nama = kelas.get("nama")
+        kelas_id = student.get("kelas_id")
+        if not kelas_id:
+            return JadwalListResponse(data=[], total=0, kelas=kelas_nama)
 
         effective_hari = hari
         if not effective_hari and day_of_week is not None:
             effective_hari = WEEKDAY_TO_HARI.get(day_of_week - 1)
 
-        rows = self.jadwal_repo.list_by_kelas_nama(kelas_nama, hari=effective_hari)
+        rows = self.jadwal_repo.list_by_kelas_id(str(kelas_id), hari=effective_hari)
+        rows = [row for row in rows if academic_period(row) is not None]
         if not rows:
             return JadwalListResponse(data=[], total=0, kelas=kelas_nama)
 
@@ -76,7 +86,8 @@ class JadwalService:
         # 1. Check today's remaining or ongoing schedules in chronological order.
         today_hari = WEEKDAY_TO_HARI.get(today_idx, "")
         today_items = sorted(
-            [item for item in items if item.hari.lower() == today_hari],
+            [item for item in items if item.hari.lower() == today_hari
+             and item.tanggal_mulai <= now.date() <= item.tanggal_selesai],
             key=lambda x: x.jam_mulai,
         )
         for item in today_items:
@@ -97,19 +108,16 @@ class JadwalService:
                 delta = 7
             return (delta, item.jam_mulai)
 
-        nearest = min(items, key=_days_until)
+        upcoming = [
+            item for item in items
+            if item.tanggal_mulai <= now.date() + timedelta(days=_days_until(item)[0]) <= item.tanggal_selesai
+        ]
+        if not upcoming:
+            return PengingatResponse(data=None, message="Belum ada jadwal perkuliahan untuk kelas Anda.")
+        nearest = min(upcoming, key=_days_until)
         return PengingatResponse(
             data=self._to_pengingat_item(nearest, is_today=False, status_label="Jadwal Berikutnya"),
         )
-
-    def _resolve_student_kelas_nama(self, nim: str) -> str | None:
-        student = self.mahasiswa_repo.get_by_nim(nim)
-        if not student:
-            raise NotFoundError(f"Mahasiswa dengan NIM '{nim}' tidak ditemukan.")
-        kelas = student.get("kelas") or {}
-        if isinstance(kelas, list):
-            kelas = kelas[0] if kelas else {}
-        return kelas.get("nama")
 
     def _map_open_sessions(self, rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         jadwal_ids = [row["id"] for row in rows if row.get("id")]
@@ -130,12 +138,16 @@ class JadwalService:
         room = row.get("ruangan_nama") or row.get("ruangan_kode")
         lecturer = row.get("dosen_nama")
         open_sesi = open_map.get(row["id"])
+        period = academic_period(row)
+        assert period is not None
         return JadwalItem(
             id=str(row["id"]),
             hari=hari,
             day_of_week=day_of_week,
             semester=str(row.get("semester") or ""),
             tahun_ajaran=str(row.get("tahun_ajaran") or ""),
+            tanggal_mulai=period[0],
+            tanggal_selesai=period[1],
             matkul_kode=str(row.get("matkul_kode") or ""),
             matkul_nama=matkul,
             courseName=matkul,
@@ -189,4 +201,3 @@ class JadwalService:
             status_label=status_label,
             message=f"{status_label} — {jadwal.hari.title()} {jadwal.jam_mulai}",
         )
-

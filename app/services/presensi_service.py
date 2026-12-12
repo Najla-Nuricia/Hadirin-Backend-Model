@@ -39,30 +39,19 @@ from app.services.testing_toggles import testing_toggles
 from app.services.face_recognition.face_service import FaceService
 
 
-def _parse_wib(value: Any) -> datetime | None:
-    """Parse a database timestamp into WIB, tolerating missing or invalid values."""
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=common.WIB)
-    return parsed.astimezone(common.WIB)
-
-
 def _scheduled_dates(
     jadwal: dict[str, Any],
     start_at: datetime | None,
     today: date,
+    period: tuple[date, date],
 ) -> list[str]:
     """List weekly ISO dates for a schedule from its creation date to today."""
     weekday = common.HARI_ORDER.get(str(jadwal.get("hari") or "").lower())
     if weekday is None:
         return []
 
-    start_date = start_at.date() if start_at else today
+    start_date = max(start_at.date() if start_at else today, period[0])
+    today = min(today, period[1])
     start_date += timedelta(days=(weekday - start_date.weekday()) % 7)
     dates: list[str] = []
     while start_date <= today:
@@ -139,7 +128,7 @@ class PresensiService:
         now = common.now_wib()
         today = now.date().isoformat()
         student_rows = self.kehadiran_repo.list_rekap_by_nim(nim)
-        student_start = _parse_wib(student.get("created_at"))
+        student_start = common.parse_wib(student.get("created_at"))
 
         jadwal_by_id: dict[str, dict[str, Any]] = {}
         sessions: list[dict[str, Any]] = []
@@ -150,7 +139,7 @@ class PresensiService:
             jadwal_by_id = {
                 str(jadwal["id"]): jadwal
                 for jadwal in jadwals
-                if jadwal.get("id")
+                if jadwal.get("id") and str(jadwal.get("kelas_id")) == str(student.get("kelas_id"))
             }
             jadwal_ids = list(jadwal_by_id)
             if jadwal_ids:
@@ -181,19 +170,22 @@ class PresensiService:
             if not sesi_id or not jadwal:
                 continue
 
+            period = common.academic_period(jadwal)
+            if period is None:
+                continue
             recorded = recorded_dates.get(sesi_id, set())
-            candidate_dates = set(recorded)
-            schedule_start = _parse_wib(jadwal.get("created_at"))
+            candidate_dates = {tanggal for tanggal in recorded if period[0].isoformat() <= tanggal <= period[1].isoformat()}
+            schedule_start = common.parse_wib(jadwal.get("created_at"))
             start_at = max(
                 (value for value in (schedule_start, student_start) if value),
                 default=None,
             )
             candidate_dates.update(
-                _scheduled_dates(jadwal, start_at, now.date())
+                _scheduled_dates(jadwal, start_at, now.date(), period)
             )
 
             for tanggal in sorted(candidate_dates):
-                if tanggal > today:
+                if tanggal > today or not period[0].isoformat() <= tanggal <= period[1].isoformat():
                     continue
                 if (sesi_id, tanggal) in covered:
                     continue
@@ -222,16 +214,27 @@ class PresensiService:
         now: datetime,
     ) -> PresensiHistoryItem:
         st = (row.get("status") or "hadir").lower()
-        if st not in ("hadir", "izin", "sakit", "alfa"):
-            st = "belum_absen"
+        pengajuan_status = str(row.get("status_pengajuan") or "").lower()
+        jenis_pengajuan = str(row.get("jenis_pengajuan") or "").lower()
+        if st == "hadir":
+            pass
+        elif pengajuan_status == "ditolak":
+            st = "alfa"
+        elif pengajuan_status == "diterima" and jenis_pengajuan in ("izin", "sakit"):
+            st = jenis_pengajuan
+        else:
+            if st not in ("hadir", "izin", "sakit", "alfa"):
+                st = "belum_absen"
+            tanggal = str(row.get("tanggal") or "")
+            jadwal = jadwal_by_id.get(str(row.get("jadwal_id") or ""))
+            if st == "alfa" and jadwal and tanggal:
+                try:
+                    if common.missing_attendance_status(jadwal, tanggal, now) != "alfa":
+                        st = "belum_absen"
+                except ValueError:
+                    pass
         tanggal = str(row.get("tanggal") or "")
         jadwal = jadwal_by_id.get(str(row.get("jadwal_id") or ""))
-        if st == "alfa" and jadwal and tanggal:
-            try:
-                if common.missing_attendance_status(jadwal, tanggal, now) != "alfa":
-                    st = "belum_absen"
-            except ValueError:
-                pass
 
         jam_masuk = format_hhmm(row.get("jam_masuk")) if row.get("jam_masuk") else "-"
         matkul = str(row.get("matkul_nama") or "-")
@@ -644,4 +647,3 @@ class PresensiService:
 
     def _get_student_kelas_nama(self, nim: str) -> str | None:
         return self._extract_student_kelas_nama(self._get_student_or_404(nim))
-

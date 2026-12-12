@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_dosen, get_dosen_service
+from app.api.deps import get_current_dosen, get_dosen_service, get_pengajuan_service
 from app.schemas.auth import MessageResponse
 from app.schemas.dosen import (
     DosenChangePasswordRequest,
@@ -21,7 +21,12 @@ from app.schemas.dosen import (
     DosenTestingToggleRequest,
     DosenTestingToggleResponse,
 )
+from app.schemas.pengajuan import (
+    PengajuanDecisionRequest,
+    PengajuanDecisionResponse,
+)
 from app.services.dosen_service import DosenService
+from app.services.pengajuan_service import PengajuanService
 from app.services.testing_toggles import testing_toggles
 
 router = APIRouter(tags=["Dosen"])
@@ -121,6 +126,25 @@ def get_jadwal_kehadiran(
         jadwal_id=str(jadwal_id),
         nip=str(current_dosen["nip"]),
         tanggal_iso=tanggal.isoformat() if tanggal is not None else None,
+    )
+
+
+@router.post(
+    "/dosen/pengajuan/{pengajuan_id}/keputusan",
+    response_model=PengajuanDecisionResponse,
+)
+def decide_pengajuan(
+    pengajuan_id: UUID,
+    payload: PengajuanDecisionRequest,
+    current_dosen: dict[str, Any] = Depends(get_current_dosen),
+    pengajuan_service: PengajuanService = Depends(get_pengajuan_service),
+) -> PengajuanDecisionResponse:
+    """Approve or reject one absence request and store the derived attendance status."""
+    return pengajuan_service.decide_pengajuan(
+        pengajuan_id=str(pengajuan_id),
+        nip=str(current_dosen["nip"]),
+        keputusan=payload.keputusan,
+        catatan=payload.catatan,
     )
 
 

@@ -4,6 +4,7 @@ from datetime import date
 from typing import Literal
 from uuid import UUID
 
+from email_validator import EmailNotValidError, validate_email
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -179,7 +180,7 @@ class AdminDosenWriteRequest(BaseModel):
         ..., min_length=3, max_length=30, json_schema_extra={"example": "198501012010121001"}
     )
     nama: str = Field(..., min_length=2, max_length=100, json_schema_extra={"example": "Budi Santoso"})
-    email: str | None = Field(default=None, max_length=150, json_schema_extra={"example": "budi@polinema.ac.id"})
+    email: str = Field(..., min_length=1, max_length=150, json_schema_extra={"example": "budi@polinema.ac.id"})
     no_hp: str | None = Field(default=None, max_length=20, json_schema_extra={"example": "081234567890"})
 
     @field_validator("nip", mode="before")
@@ -205,16 +206,13 @@ class AdminDosenWriteRequest(BaseModel):
     @field_validator("email", mode="before")
     @classmethod
     def normalize_email(cls, value: object) -> object:
-        if value is None:
-            return None
         if not isinstance(value, str):
             return value
         cleaned = value.strip().lower()
-        if not cleaned:
-            return None
-        if cleaned.count("@") != 1 or cleaned.startswith("@") or cleaned.endswith("@"):
-            raise ValueError("Email dosen tidak valid.")
-        return cleaned
+        try:
+            return validate_email(cleaned, check_deliverability=False).normalized
+        except EmailNotValidError as exc:
+            raise ValueError("Email dosen tidak valid.") from exc
 
     @field_validator("no_hp", mode="before")
     @classmethod
@@ -383,4 +381,3 @@ class AdminDosenMutationResponse(BaseModel):
 class AdminKelasMutationResponse(BaseModel):
     message: str
     data: AdminKelasItem
-

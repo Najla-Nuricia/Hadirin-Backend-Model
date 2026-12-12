@@ -90,7 +90,7 @@ class MahasiswaRepository(BaseRepository):
         """Fetch a single `kelas` record by UUID."""
         res = (
             self.client.table("kelas")
-            .select("*, program_studi(kode, nama)")
+            .select("*, program_studi(kode, nama), tahun_ajaran(status)")
             .eq("id", kelas_id)
             .limit(1)
             .execute()
@@ -112,6 +112,17 @@ class MahasiswaRepository(BaseRepository):
                 return row
         return self.first_or_none(rows)
 
+    def get_active_kelas_by_name(self, kelas_nama: str) -> dict[str, Any] | None:
+        res = (
+            self.client.table("kelas")
+            .select("*, tahun_ajaran!inner(status)")
+            .ilike("nama", kelas_nama.strip())
+            .eq("tahun_ajaran.status", "aktif")
+            .limit(1)
+            .execute()
+        )
+        return self.first_or_none(res.data)
+
     def list_kelas(self) -> list[dict[str, Any]]:
         """List all classes ordered by name."""
         res = (
@@ -121,4 +132,3 @@ class MahasiswaRepository(BaseRepository):
             .execute()
         )
         return res.data or []
-

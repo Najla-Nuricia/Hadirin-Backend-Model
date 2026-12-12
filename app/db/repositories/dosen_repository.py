@@ -6,10 +6,10 @@ from app.core.exceptions import BadRequestError, ConflictError, ExternalServiceE
 from app.db.repositories.base import BaseRepository
 
 JADWAL_DOSEN_COLUMNS = (
-    "id, hari, semester, kelas_id, dosen_nip, sesi_mulai, sesi_selesai, "
+    "id, hari, semester, kelas_id, dosen_nip, sesi_mulai, sesi_selesai, created_at, "
     "kelas(id, nama, program_studi_kode), "
     "mata_kuliah(kode, nama, sks), "
-    "ruangan(kode, nama)"
+    "ruangan(kode, nama), tahun_ajaran!inner(status,tanggal_mulai,tanggal_selesai,semester_ganjil,semester_genap)"
 )
 
 SESI_PRESENSI_COLUMNS = (
@@ -34,10 +34,11 @@ class DosenRepository(BaseRepository):
 
     def get_by_email(self, email: str) -> dict[str, Any] | None:
         """Fetch lecturer profile by lowercase email."""
+        pattern = email.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         res = (
             self.client.table("dosen")
             .select(DOSEN_COLUMNS)
-            .eq("email", email.strip().lower())
+            .ilike("email", pattern)
             .limit(1)
             .execute()
         )
@@ -113,13 +114,23 @@ class DosenRepository(BaseRepository):
         """List active-academic-year course schedules taught by the lecturer."""
         res = (
             self.client.table("jadwal_kuliah")
-            .select(f"{JADWAL_DOSEN_COLUMNS}, tahun_ajaran!inner(status)")
+            .select(JADWAL_DOSEN_COLUMNS)
             .eq("dosen_nip", dosen_nip)
             .eq("tahun_ajaran.status", "aktif")
             .execute()
         )
         rows = res.data or []
         return self._attach_slot_times(rows)
+
+    def list_jadwal_kalender(self, dosen_nip: str) -> list[dict[str, Any]]:
+        """List schedules across academic years for the selected calendar date."""
+        res = (
+            self.client.table("jadwal_kuliah")
+            .select(JADWAL_DOSEN_COLUMNS)
+            .eq("dosen_nip", dosen_nip)
+            .execute()
+        )
+        return self._attach_slot_times(res.data or [])
 
     def list_matkul_options(
         self,
@@ -251,7 +262,8 @@ class DosenRepository(BaseRepository):
             self.client.table("kehadiran")
             .select(
                 "nim, tanggal, status, jam_masuk, catatan, "
-                "pengajuan_ketidakhadiran(alasan, dokumen_path, status_pengajuan)"
+                "pengajuan_ketidakhadiran(id, jenis, alasan, dokumen_path, "
+                "status_pengajuan)"
             )
             .eq("sesi_presensi_id", sesi_id)
         )
@@ -259,5 +271,3 @@ class DosenRepository(BaseRepository):
             query = query.eq("tanggal", tanggal_iso)
         res = query.order("nim").execute()
         return res.data or []
-
-

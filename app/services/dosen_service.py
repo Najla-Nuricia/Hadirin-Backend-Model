@@ -1,6 +1,6 @@
 """Lecturer service: authentication, dashboard analytics, and session roster."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from app.core.config import Settings, get_settings
@@ -61,17 +61,53 @@ def _new_counts() -> dict[str, int]:
     return {status_name: 0 for status_name in STATUS_KEYS}
 
 
+def _effective_start(
+    schedule_start: datetime | None,
+    student_start: datetime | None = None,
+) -> datetime | None:
+    """Return the latest creation timestamp between schedule and student."""
+    return max(
+        (value for value in (schedule_start, student_start) if value is not None),
+        default=None,
+    )
+
+
+def _attendance_status_for_student(
+    pengajuan: dict[str, Any],
+    stored_status: str,
+    missing_status: str,
+) -> str:
+    """Derive the visible status from the decision, then fall back to stored data."""
+    normalized = str(stored_status or "").lower()
+    if normalized == "hadir":
+        return "hadir"
+    pengajuan_status = str(pengajuan.get("status_pengajuan") or "").lower()
+    jenis = str(pengajuan.get("jenis") or "").lower()
+    if pengajuan_status == "ditolak":
+        return "alfa"
+    if pengajuan_status == "diterima" and jenis in ("izin", "sakit"):
+        return jenis
+    if normalized in ("izin", "sakit"):
+        return normalized
+    return missing_status
+
+
 def _count_session_attendance(
     student_nims: list[str],
     status_by_nim: dict[str, str],
     missing_status: str = "belum_absen",
+    missing_status_by_nim: dict[str, str] | None = None,
 ) -> dict[str, int]:
     """Count status across a roster, without treating a missing row as an absence."""
     counts = _new_counts()
     for nim in student_nims:
         st = status_by_nim.get(nim, "")
-        if st not in ("hadir", "izin", "sakit"):
-            st = missing_status
+        if st not in STATUS_KEYS:
+            st = (
+                missing_status_by_nim.get(nim, missing_status)
+                if missing_status_by_nim is not None
+                else missing_status
+            )
         counts[st] += 1
     return counts
 
@@ -107,6 +143,8 @@ def _normalize_jadwal_row(row: dict[str, Any]) -> dict[str, Any]:
         "end_time": str(row.get("jam_selesai") or (row.get("selesai") or {}).get("jam_selesai") or "")[:5],
         "room": ruangan.get("nama") or ruangan.get("kode"),
         "semester": row.get("semester"),
+        "tahun_ajaran_data": row.get("tahun_ajaran"),
+        "created_at": str(row["created_at"]) if row.get("created_at") else None,
     }
 
 
@@ -205,7 +243,6 @@ class DosenService:
         if not self.auth_repo.verify_credentials(email, payload.current_password):
             raise BadRequestError("Password saat ini tidak sesuai.")
 
-        hash_password(payload.new_password)
         self.auth_repo.update_auth_password(auth_user_id, payload.new_password)
         return MessageResponse(message="Password berhasil diubah.")
 
@@ -297,26 +334,32 @@ class DosenService:
         jadwal_ids = [str(row["id"]) for row in jadwal_rows]
         kelas_ids = sorted({str(row["kelas_id"]) for row in jadwal_rows})
 
-        mahasiswa_rows = self.dosen_repo.list_students_by_kelas_ids(kelas_ids)
+        mahasiswa_rows = self.dosen_repo.list_students_by_kelas_ids(
+            kelas_ids,
+            columns="nim, kelas_id, created_at",
+        )
         sesi_rows = self.dosen_repo.list_sesi_by_jadwal_ids(jadwal_ids)
         kehadiran_rows = self.dosen_repo.list_rekap_by_jadwal_ids(jadwal_ids)
 
         nims_by_kelas: dict[str, list[str]] = {cid: [] for cid in kelas_ids}
+        student_created_by_nim: dict[str, datetime | None] = {}
         for m in mahasiswa_rows:
-            nims_by_kelas.setdefault(str(m["kelas_id"]), []).append(str(m["nim"]))
+            nim = str(m["nim"])
+            nims_by_kelas.setdefault(str(m["kelas_id"]), []).append(nim)
+            student_created_by_nim[nim] = common.parse_wib(m.get("created_at"))
 
         sesi_by_jadwal: dict[str, list[dict[str, Any]]] = {jid: [] for jid in jadwal_ids}
         for sesi in sesi_rows:
             sesi_by_jadwal.setdefault(str(sesi["jadwal_id"]), []).append(sesi)
 
-        status_by_sesi_tanggal: dict[tuple[str, str], dict[str, str]] = {}
+        status_by_sesi_tanggal: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
         for k in kehadiran_rows:
             tanggal = str(k.get("tanggal") or "")[:10]
             if not tanggal:
                 continue
             status_by_sesi_tanggal.setdefault(
                 (str(k["sesi_presensi_id"]), tanggal), {}
-            )[str(k["nim"])] = str(k.get("status") or "belum_absen")
+            )[str(k["nim"])] = k
 
         now = common.now_wib()
         today = now.date().isoformat()
@@ -351,23 +394,50 @@ class DosenService:
                 )
                 if tanggal_sesi is None:
                     continue
+                session_statuses = status_by_sesi_tanggal.get((sesi_id, tanggal_sesi), {})
+                has_recorded = bool(session_statuses)
+                schedule_start = common.parse_wib(norm.get("created_at"))
+                missing_by_nim = {
+                    nim: common.missing_attendance_status(
+                        norm,
+                        tanggal_sesi,
+                        now,
+                        created_at=_effective_start(
+                            schedule_start,
+                            student_created_by_nim.get(nim),
+                        ),
+                        has_recorded_attendance=has_recorded,
+                    )
+                    for nim in student_nims
+                }
+                resolved_statuses = {
+                    nim: _attendance_status_for_student(
+                        {
+                            "status_pengajuan": attendance.get("status_pengajuan"),
+                            "jenis": attendance.get("jenis_pengajuan"),
+                        },
+                        str(attendance.get("status") or ""),
+                        missing_by_nim[nim],
+                    )
+                    for nim, attendance in session_statuses.items()
+                    if nim in missing_by_nim
+                }
                 _add_counts(
                     counts,
                     _count_session_attendance(
                         student_nims,
-                        status_by_sesi_tanggal.get((sesi_id, tanggal_sesi), {}),
-                        missing_status=common.missing_attendance_status(
-                            norm,
-                            tanggal_sesi,
-                            now,
-                        ),
-                    )
+                        resolved_statuses,
+                        missing_status_by_nim=missing_by_nim,
+                    ),
                 )
                 jumlah_sesi += 1
 
+            period = common.academic_period(norm)
             jadwal_items.append(
                 DosenJadwalSummaryItem(
                     **norm,
+                    tanggal_mulai=period[0] if period is not None else None,
+                    tanggal_selesai=period[1] if period is not None else None,
                     hari_ini=(norm["hari"] == hari_ini),
                     jumlah_mahasiswa=len(student_nims),
                     jumlah_sesi=jumlah_sesi,
@@ -393,6 +463,18 @@ class DosenService:
             _add_counts(overall_counts, counts)
 
         jadwal_items.sort(key=lambda item: (item.day_of_week or 0, item.start_time))
+        calendar_by_id = {item.jadwal_id: item for item in jadwal_items}
+        for row in self.dosen_repo.list_jadwal_kalender(nip):
+            norm = _normalize_jadwal_row(row)
+            if norm["jadwal_id"] in calendar_by_id:
+                continue
+            period = common.academic_period(norm)
+            calendar_by_id[norm["jadwal_id"]] = DosenJadwalSummaryItem(
+                **norm,
+                tanggal_mulai=period[0] if period else None,
+                tanggal_selesai=period[1] if period else None,
+                ringkasan_kehadiran=_build_summary(_new_counts()),
+            )
         kelas_list = sorted(
             (
                 DosenKelasSummaryItem(
@@ -414,6 +496,7 @@ class DosenService:
             ringkasan_kehadiran=_build_summary(overall_counts),
             kelas=kelas_list,
             jadwal=jadwal_items,
+            jadwal_kalender=list(calendar_by_id.values()),
         )
 
     def get_jadwal_kehadiran(
@@ -431,24 +514,23 @@ class DosenService:
         sesi_id = str(sesi["id"])
         mahasiswa_rows = self.dosen_repo.list_students_by_kelas_ids(
             [jadwal["kelas_id"]],
-            columns="nim, nama_lengkap",
+            columns="nim, nama_lengkap, created_at",
         )
         all_kehadiran = self.dosen_repo.list_kehadiran_for_sesi(sesi_id)
+        now = common.now_wib()
         effective_tanggal = tanggal_iso or max(
             (str(row["tanggal"]) for row in all_kehadiran if row.get("tanggal")),
-            default=common.now_wib().date().isoformat(),
+            default=now.date().isoformat(),
         )
         kehadiran_rows = [
             row for row in all_kehadiran if str(row.get("tanggal")) == effective_tanggal
         ]
         kehadiran_by_nim = {str(row["nim"]): row for row in kehadiran_rows}
-        missing_status = common.missing_attendance_status(
-            jadwal,
-            effective_tanggal,
-            common.now_wib(),
-        )
+        has_recorded = bool(kehadiran_rows)
+        schedule_start = common.parse_wib(jadwal.get("created_at"))
 
         students: list[DosenStudentAttendanceItem] = []
+        missing_by_nim: dict[str, str] = {}
         for mahasiswa in mahasiswa_rows:
             nim = str(mahasiswa["nim"])
             kehadiran = kehadiran_by_nim.get(nim) or {}
@@ -462,17 +544,27 @@ class DosenService:
                 else None
             )
             jam_masuk = kehadiran.get("jam_masuk")
+            student_missing = common.missing_attendance_status(
+                jadwal,
+                effective_tanggal,
+                now,
+                created_at=_effective_start(
+                    schedule_start,
+                    common.parse_wib(mahasiswa.get("created_at")),
+                ),
+                has_recorded_attendance=has_recorded,
+            )
+            missing_by_nim[nim] = student_missing
 
             students.append(
                 DosenStudentAttendanceItem(
                     nim=nim,
                     name=str(mahasiswa.get("nama_lengkap") or ""),
                     className=jadwal["kelas"],
-                    status=(
-                        str(kehadiran.get("status") or "").lower()
-                        if str(kehadiran.get("status") or "").lower()
-                        in ("hadir", "izin", "sakit")
-                        else missing_status
+                    status=_attendance_status_for_student(
+                        pengajuan,
+                        str(kehadiran.get("status") or ""),
+                        student_missing,
                     ),
                     checkInTime=str(jam_masuk)[:5] if jam_masuk else None,
                     note=pengajuan.get("alasan") or kehadiran.get("catatan"),
@@ -485,6 +577,9 @@ class DosenService:
                         if dokumen_path
                         else None
                     ),
+                    pengajuan_id=(
+                        str(pengajuan["id"]) if pengajuan.get("id") else None
+                    ),
                     pengajuan_status=pengajuan.get("status_pengajuan"),
                 )
             )
@@ -492,7 +587,7 @@ class DosenService:
         counts = _count_session_attendance(
             [s.nim for s in students],
             {s.nim: s.status for s in students},
-            missing_status=missing_status,
+            missing_status_by_nim=missing_by_nim,
         )
         return DosenKehadiranListResponse(
             jadwal_id=jadwal["jadwal_id"],

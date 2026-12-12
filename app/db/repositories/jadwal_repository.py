@@ -29,6 +29,32 @@ def is_uuid_value(value: str) -> bool:
 class JadwalRepository(BaseRepository):
     """Read and lookup queries for class course schedules."""
 
+    def list_by_kelas_id(self, kelas_id: str, hari: str | None = None) -> list[dict[str, Any]]:
+        query = (
+            self.client.table("jadwal_kuliah")
+            .select("id,kelas_id,tahun_ajaran(tanggal_mulai,tanggal_selesai,semester_ganjil,semester_genap)")
+            .eq("kelas_id", kelas_id)
+        )
+        if hari:
+            query = query.eq("hari", hari.strip().lower())
+        details = query.execute().data or []
+        ids = [str(row["id"]) for row in details]
+        if not ids:
+            return []
+        rows = self.fetch_rows_in(
+            client=self.client,
+            table="v_jadwal_lengkap",
+            columns="*",
+            filter_column="id",
+            values=ids,
+            order_by="id",
+            page_size=self.settings.supabase_page_size,
+        )
+        by_id = {str(row["id"]): row for row in details}
+        for row in rows:
+            row["tahun_ajaran_data"] = by_id[str(row["id"])].get("tahun_ajaran")
+        return rows
+
     def list_by_kelas_nama(
         self,
         kelas_nama: str,
@@ -42,7 +68,24 @@ class JadwalRepository(BaseRepository):
         if tahun_ajaran:
             query = query.eq("tahun_ajaran", tahun_ajaran.strip())
         res = query.order("hari").order("jam_mulai").execute()
-        return res.data or []
+        rows = res.data or []
+        ids = [str(row["id"]) for row in rows if row.get("id")]
+        if ids:
+            details = self.fetch_rows_in(
+                client=self.client,
+                table="jadwal_kuliah",
+                columns="id,kelas_id,tahun_ajaran(tanggal_mulai,tanggal_selesai,semester_ganjil,semester_genap)",
+                filter_column="id",
+                values=ids,
+                order_by="id",
+                page_size=self.settings.supabase_page_size,
+            )
+            by_id = {str(item["id"]): item for item in details}
+            for row in rows:
+                detail = by_id.get(str(row["id"]), {})
+                row["kelas_id"] = detail.get("kelas_id")
+                row["tahun_ajaran_data"] = detail.get("tahun_ajaran")
+        return rows
 
     def get_by_id(self, jadwal_id: str) -> dict[str, Any] | None:
         """Fetch a single schedule entry from `v_jadwal_lengkap` by UUID."""
@@ -269,4 +312,3 @@ class JadwalRepository(BaseRepository):
         if "duplicate" in msg or "23505" in msg or "unique" in msg:
             raise ConflictError("Jadwal dengan data tersebut sudah ada.") from exc
         raise ExternalServiceError(f"Gagal {action}: {exc}") from exc
-

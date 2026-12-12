@@ -237,9 +237,8 @@ class AdminMasterDataService:
         if payload.email and repo.get_by_email(payload.email):
             raise ConflictError(f"Email '{payload.email}' sudah digunakan dosen lain.")
 
-        auth_email = payload.email or self.settings.synthetic_email_for_nim(payload.nip)
         auth_user_id = auth_repo.create_auth_user(
-            email=auth_email,
+            email=payload.email,
             password=self.settings.dosen_initial_password,
             user_metadata={"nip": payload.nip, "nama": payload.nama, "peran": "dosen"},
         )
@@ -288,8 +287,11 @@ class AdminMasterDataService:
             if duplicate and str(duplicate.get("nip")) != old_nip:
                 raise ConflictError(f"Email '{payload.email}' sudah digunakan dosen lain.")
 
-        previous_email = existing.get("email")
         auth_user_id = existing.get("auth_user_id")
+        if not auth_user_id:
+            raise ConflictError("Dosen belum terhubung ke akun autentikasi.")
+        auth_repo = self._require_auth_repo()
+        previous_fields = {key: existing.get(key) for key in ("nip", "nama", "email", "no_hp")}
 
         row = repo.update(
             old_nip,
@@ -303,13 +305,18 @@ class AdminMasterDataService:
         if not row:
             raise NotFoundError(f"Dosen dengan NIP '{payload.nip}' tidak ditemukan.")
 
-        if (
-            self.auth_repo
-            and auth_user_id
-            and payload.email
-            and payload.email != previous_email
-        ):
-            self.auth_repo.update_auth_email(str(auth_user_id), payload.email)
+        try:
+            auth_repo.update_auth_email(str(auth_user_id), payload.email)
+        except Exception:
+            try:
+                restored = repo.update(payload.nip, previous_fields)
+                if not restored:
+                    raise ExternalServiceError("Data dosen tidak ditemukan saat pemulihan.")
+            except Exception as rollback_error:
+                raise ExternalServiceError(
+                    "Sinkronisasi email gagal dan pemulihan data dosen gagal. Periksa data dan akun Auth."
+                ) from rollback_error
+            raise
 
         return AdminDosenMutationResponse(
             message="Dosen berhasil diperbarui.", data=AdminDosenItem.model_validate(row)

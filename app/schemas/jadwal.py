@@ -1,5 +1,7 @@
 """Pydantic schemas for student class schedules and dynamic lecture reminders."""
 
+from datetime import date
+
 from pydantic import BaseModel
 
 
@@ -11,6 +13,8 @@ class JadwalItem(BaseModel):
     day_of_week: int
     semester: str
     tahun_ajaran: str
+    tanggal_mulai: date
+    tanggal_selesai: date
     matkul_kode: str
     matkul_nama: str
     courseName: str
@@ -73,4 +77,3 @@ class PengingatResponse(BaseModel):
 
     data: PengingatItem | None = None
     message: str | None = None
-
