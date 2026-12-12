@@ -29,6 +29,32 @@ def is_uuid_value(value: str) -> bool:
 class JadwalRepository(BaseRepository):
     """Read and lookup queries for class course schedules."""
 
+    def list_by_kelas_id(self, kelas_id: str, hari: str | None = None) -> list[dict[str, Any]]:
+        query = (
+            self.client.table("jadwal_kuliah")
+            .select("id,kelas_id,tahun_ajaran(tanggal_mulai,tanggal_selesai,semester_ganjil,semester_genap)")
+            .eq("kelas_id", kelas_id)
+        )
+        if hari:
+            query = query.eq("hari", hari.strip().lower())
+        details = query.execute().data or []
+        ids = [str(row["id"]) for row in details]
+        if not ids:
+            return []
+        rows = self.fetch_rows_in(
+            client=self.client,
+            table="v_jadwal_lengkap",
+            columns="*",
+            filter_column="id",
+            values=ids,
+            order_by="id",
+            page_size=self.settings.supabase_page_size,
+        )
+        by_id = {str(row["id"]): row for row in details}
+        for row in rows:
+            row["tahun_ajaran_data"] = by_id[str(row["id"])].get("tahun_ajaran")
+        return rows
+
     def list_by_kelas_nama(
         self,
         kelas_nama: str,
