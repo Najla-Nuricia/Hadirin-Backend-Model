@@ -41,6 +41,7 @@ ALTER TABLE mata_kuliah                ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dosen                      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kelas                      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mahasiswa                  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE whitelist_nim              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE foto_wajah                 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE jadwal_kuliah              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sesi_presensi              ENABLE ROW LEVEL SECURITY;
@@ -56,6 +57,13 @@ CREATE POLICY ps_select_all ON program_studi
 
 CREATE POLICY ps_modify_admin ON program_studi
     FOR ALL USING (auth_role() = 'admin');
+
+CREATE POLICY whitelist_nim_select_admin ON whitelist_nim
+    FOR SELECT USING (auth_role() = 'admin');
+
+CREATE POLICY whitelist_nim_modify_admin ON whitelist_nim
+    FOR ALL USING (auth_role() = 'admin')
+    WITH CHECK (auth_role() = 'admin');
 
 -- ─────────────────────────────────────────────────────────────
 -- 2. TAHUN AJARAN — semua bisa baca, hanya admin bisa ubah
@@ -186,8 +194,8 @@ CREATE POLICY jadwal_modify_admin ON jadwal_kuliah
 -- 11. SESI PRESENSI
 --     - Admin & dosen bisa baca semua
 --     - Mahasiswa bisa baca sesi dari jadwal kelasnya
---     - Dosen bisa buat & buka sesi dari jadwalnya sendiri
---     - Admin bisa ubah semua
+--     - Sesi dibuat otomatis oleh trigger saat jadwal dibuat
+--     - Dosen hanya bisa baca; admin bisa ubah semua
 -- ─────────────────────────────────────────────────────────────
 CREATE POLICY sp_select_admin_dosen ON sesi_presensi
     FOR SELECT USING (auth_role() IN ('admin', 'dosen'));
@@ -200,21 +208,6 @@ CREATE POLICY sp_select_mhs ON sesi_presensi
             JOIN mahasiswa m ON m.kelas_id = j.kelas_id
             WHERE m.nim = auth_nim()
         )
-    );
-
-CREATE POLICY sp_insert_dosen ON sesi_presensi
-    FOR INSERT WITH CHECK (
-        auth_role() = 'dosen'
-        AND jadwal_id IN (
-            SELECT id FROM jadwal_kuliah
-            WHERE dosen_nip = auth_nip()
-        )
-    );
-
-CREATE POLICY sp_update_dosen ON sesi_presensi
-    FOR UPDATE USING (
-        auth_role() = 'dosen'
-        AND dibuka_oleh = auth_nip()
     );
 
 CREATE POLICY sp_modify_admin ON sesi_presensi

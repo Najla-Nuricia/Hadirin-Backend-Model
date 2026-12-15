@@ -59,6 +59,25 @@ class PengajuanListResponse(BaseModel):
     total: int
 
 
+class PengajuanDecisionRequest(BaseModel):
+    """Lecturer decision for one absence request."""
+
+    keputusan: Literal["diterima", "ditolak"]
+    catatan: str | None = Field(default=None, max_length=500)
+
+
+class PengajuanDecisionResponse(BaseModel):
+    """Stored decision plus the attendance status derived from it."""
+
+    message: str
+    id: str
+    kehadiran_id: str
+    status_pengajuan: Literal["diterima", "ditolak"]
+    status_kehadiran: Literal["hadir", "izin", "sakit", "alfa"]
+    catatan_dosen: str | None = None
+    diputus_oleh: str
+
+
 class DocumentUploadResponse(BaseModel):
     """Response when uploading an absence supporting file to Storage."""
 

@@ -91,7 +91,7 @@ def get_my_presensi_summary(
     current_student: dict[str, Any] = Depends(get_current_student),
     presensi_service: PresensiService = Depends(get_presensi_service),
 ) -> PresensiSummaryResponse:
-    """Return attendance counters aggregated from `v_rekap_kehadiran`."""
+    """Return stored attendance plus Alfa for missed scheduled sessions."""
     return presensi_service.get_summary(str(current_student["nim"]))
 
 

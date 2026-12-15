@@ -6,8 +6,8 @@ from app.core.exceptions import ConflictError, ExternalServiceError
 from app.db.repositories.base import BaseRepository
 
 _PENGAJUAN_SELECT = (
-    "*, kehadiran!inner(id, nim, status, sesi_presensi_id, "
-    "sesi_presensi(id, tanggal, jadwal_id))"
+    "*, kehadiran!inner(id, nim, tanggal, status, sesi_presensi_id, "
+    "sesi_presensi(id, jadwal_id))"
 )
 
 
@@ -87,11 +87,11 @@ class PengajuanRepository(BaseRepository):
             content_type=content_type,
         )
 
-    def get_document_signed_url(self, storage_path: str | None) -> str | None:
-        """Return a signed URL for an uploaded absence document."""
+    def get_document_public_url(self, storage_path: str | None) -> str | None:
+        """Return a permanent public URL for an uploaded absence document."""
         if not storage_path or "/" not in storage_path:
             return None
-        return self.create_signed_url(self.settings.storage_bucket_pengajuan, storage_path)
+        return self.get_public_url(self.settings.storage_bucket_pengajuan, storage_path)
 
     def delete_document(self, storage_path: str | None) -> None:
         """Delete a stored document if `storage_path` is a bucket object key."""

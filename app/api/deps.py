@@ -16,10 +16,15 @@ from app.db.repositories import (
     FotoWajahRepository,
     JadwalRepository,
     KehadiranRepository,
+    KelasRepository,
     MahasiswaRepository,
     MataKuliahRepository,
     PengajuanRepository,
+    ProgramStudiRepository,
+    RuanganRepository,
+    SesiKuliahRepository,
     TahunAjaranRepository,
+    WhitelistNimRepository,
 )
 from app.db.session import get_supabase_client
 from app.services import (
@@ -30,10 +35,12 @@ from app.services import (
     MahasiswaService,
     PengajuanService,
     PresensiService,
+    WhitelistNimService,
 )
 from app.services.admin_auth_service import AdminAuthService
 from app.services.admin_jadwal_service import AdminJadwalService
 from app.services.admin_master_data_service import AdminMasterDataService
+from app.services.admin_options_service import AdminOptionsService
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -55,6 +62,13 @@ def get_mahasiswa_repository(
     settings: Settings = Depends(get_settings),
 ) -> MahasiswaRepository:
     return MahasiswaRepository(client=client, settings=settings)
+
+
+def get_whitelist_nim_repository(
+    client: Client = Depends(get_db_client),
+    settings: Settings = Depends(get_settings),
+) -> WhitelistNimRepository:
+    return WhitelistNimRepository(client=client, settings=settings)
 
 
 def get_jadwal_repository(
@@ -95,11 +109,13 @@ def get_dosen_repository(
 def get_dosen_service(
     dosen_repo: DosenRepository = Depends(get_dosen_repository),
     auth_repo: AuthRepository = Depends(get_auth_repository),
+    pengajuan_repo: PengajuanRepository = Depends(get_pengajuan_repository),
     settings: Settings = Depends(get_settings),
 ) -> DosenService:
     return DosenService(
         dosen_repo=dosen_repo,
         auth_repo=auth_repo,
+        pengajuan_repo=pengajuan_repo,
         settings=settings,
     )
 
@@ -107,12 +123,14 @@ def get_dosen_service(
 def get_auth_service(
     auth_repo: AuthRepository = Depends(get_auth_repository),
     mahasiswa_repo: MahasiswaRepository = Depends(get_mahasiswa_repository),
+    whitelist_nim_repo: WhitelistNimRepository = Depends(get_whitelist_nim_repository),
     foto_wajah_repo: FotoWajahRepository = Depends(get_foto_wajah_repository),
     settings: Settings = Depends(get_settings),
 ) -> AuthService:
     return AuthService(
         auth_repo=auth_repo,
         mahasiswa_repo=mahasiswa_repo,
+        whitelist_nim_repo=whitelist_nim_repo,
         foto_wajah_repo=foto_wajah_repo,
         settings=settings,
     )
@@ -185,14 +203,76 @@ def get_mata_kuliah_repository(
     return MataKuliahRepository(client=client, settings=settings)
 
 
+def get_kelas_repository(
+    client: Client = Depends(get_db_client),
+    settings: Settings = Depends(get_settings),
+) -> KelasRepository:
+    return KelasRepository(client=client, settings=settings)
+
+
+def get_program_studi_repository(
+    client: Client = Depends(get_db_client),
+    settings: Settings = Depends(get_settings),
+) -> ProgramStudiRepository:
+    return ProgramStudiRepository(client=client, settings=settings)
+
+
+def get_ruangan_repository(
+    client: Client = Depends(get_db_client),
+    settings: Settings = Depends(get_settings),
+) -> RuanganRepository:
+    return RuanganRepository(client=client, settings=settings)
+
+
+def get_sesi_kuliah_repository(
+    client: Client = Depends(get_db_client),
+    settings: Settings = Depends(get_settings),
+) -> SesiKuliahRepository:
+    return SesiKuliahRepository(client=client, settings=settings)
+
+
 def get_admin_master_data_service(
     tahun_ajaran_repo: TahunAjaranRepository = Depends(get_tahun_ajaran_repository),
     mata_kuliah_repo: MataKuliahRepository = Depends(get_mata_kuliah_repository),
+    ruangan_repo: RuanganRepository = Depends(get_ruangan_repository),
+    dosen_repo: DosenRepository = Depends(get_dosen_repository),
+    kelas_repo: KelasRepository = Depends(get_kelas_repository),
+    program_studi_repo: ProgramStudiRepository = Depends(get_program_studi_repository),
+    auth_repo: AuthRepository = Depends(get_auth_repository),
+    settings: Settings = Depends(get_settings),
 ) -> AdminMasterDataService:
+    """Provide the master-data CRUD service with every repository it needs."""
     return AdminMasterDataService(
         tahun_ajaran_repo=tahun_ajaran_repo,
         mata_kuliah_repo=mata_kuliah_repo,
+        ruangan_repo=ruangan_repo,
+        dosen_repo=dosen_repo,
+        kelas_repo=kelas_repo,
+        program_studi_repo=program_studi_repo,
+        auth_repo=auth_repo,
+        settings=settings,
     )
+
+
+def get_admin_options_service(
+    dosen_repo: DosenRepository = Depends(get_dosen_repository),
+    program_studi_repo: ProgramStudiRepository = Depends(get_program_studi_repository),
+    ruangan_repo: RuanganRepository = Depends(get_ruangan_repository),
+    sesi_kuliah_repo: SesiKuliahRepository = Depends(get_sesi_kuliah_repository),
+) -> AdminOptionsService:
+    """Provide read-only master-data options for the admin schedule form."""
+    return AdminOptionsService(
+        dosen_repo=dosen_repo,
+        program_studi_repo=program_studi_repo,
+        ruangan_repo=ruangan_repo,
+        sesi_kuliah_repo=sesi_kuliah_repo,
+    )
+
+
+def get_whitelist_nim_service(
+    repository: WhitelistNimRepository = Depends(get_whitelist_nim_repository),
+) -> WhitelistNimService:
+    return WhitelistNimService(repository=repository)
 
 
 def get_face_service(

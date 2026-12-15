@@ -4,6 +4,7 @@ from typing import Any
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.db.repositories import DosenRepository, JadwalRepository, MahasiswaRepository
+from app.schemas.auth import MessageResponse
 from app.db.repositories.jadwal_repository import is_uuid_value
 from app.schemas.admin_jadwal import (
     AdminJadwalFilter,
@@ -94,6 +95,14 @@ class AdminJadwalService:
             message="Jadwal berhasil diperbarui.",
             data=self._to_item(updated, self._sesi_time_map()),
         )
+
+    def delete_jadwal(self, jadwal_id: str) -> MessageResponse:
+        """Delete a schedule after confirming it exists (DB cascades related data)."""
+        existing = self.jadwal_repo.admin_get_by_id(jadwal_id)
+        if not existing:
+            raise NotFoundError("Jadwal tidak ditemukan.")
+        self.jadwal_repo.delete(jadwal_id)
+        return MessageResponse(message="Jadwal berhasil dihapus.")
 
     def _resolve_relations(self, payload: AdminJadwalWriteRequest) -> dict[str, Any]:
         """Resolve every foreign key and enforce cross-field consistency."""

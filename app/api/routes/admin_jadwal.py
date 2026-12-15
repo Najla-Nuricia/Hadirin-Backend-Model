@@ -11,6 +11,7 @@ from app.schemas.admin_jadwal import (
     AdminJadwalMutationResponse,
     AdminJadwalWriteRequest,
 )
+from app.schemas.auth import MessageResponse
 from app.services.admin_jadwal_service import AdminJadwalService
 
 router = APIRouter(prefix="/admin/jadwal", tags=["Admin Jadwal"])
@@ -125,3 +126,27 @@ def update_admin_jadwal(
 ) -> AdminJadwalMutationResponse:
     """Replace an existing schedule after validating relations and conflicts."""
     return jadwal_service.update_jadwal(str(jadwal_id), payload)
+
+
+@router.delete(
+    "/{jadwal_id}",
+    response_model=MessageResponse,
+    summary="Hapus jadwal (admin)",
+    description=(
+        "Menghapus jadwal berdasarkan UUID. Sesi presensi dan data kehadiran "
+        "terkait ikut terhapus (ON DELETE CASCADE). Wajib Bearer token admin."
+    ),
+    responses={
+        200: {"description": "Jadwal berhasil dihapus."},
+        404: {"description": "Jadwal tidak ditemukan."},
+        401: {"description": "Bearer token admin tidak ada atau tidak valid."},
+        403: {"description": "Token bukan token admin."},
+    },
+)
+def delete_admin_jadwal(
+    jadwal_id: UUID,
+    _: dict[str, Any] = Depends(get_current_admin),
+    jadwal_service: AdminJadwalService = Depends(get_admin_jadwal_service),
+) -> MessageResponse:
+    """Delete a schedule and let the database cascade dependent attendance data."""
+    return jadwal_service.delete_jadwal(str(jadwal_id))

@@ -17,9 +17,12 @@ class PresensiSummaryResponse(BaseModel):
 
 
 class PresensiHistoryItem(BaseModel):
-    """Normalized attendance history entry."""
+    """Normalized attendance history entry.
 
-    kehadiran_id: str
+    `kehadiran_id` is empty for a missed session that has no stored attendance row.
+    """
+
+    kehadiran_id: str | None = None
     sesi_presensi_id: str
     jadwal_id: str | None = None
     tanggal: str
@@ -51,14 +54,11 @@ class ActiveSessionItem(BaseModel):
 
     sesi_presensi_id: str
     jadwal_id: str
-    tanggal: str
     matkul_nama: str
     kelas_nama: str
     ruangan_nama: str | None = None
     jam_mulai: str | None = None
     jam_selesai: str | None = None
-    is_open: bool = True
-    qr_expires_at: str | None = None
 
 
 class ActiveSessionListResponse(BaseModel):
@@ -78,8 +78,8 @@ class GpsAttendanceRequest(BaseModel):
     catatan: str | None = Field(default=None, max_length=255)
 
 
-class QrAttendanceRequest(BaseModel):
-    """Payload to record attendance via dynamic QR token (`qr_token` or `code`) and optional GPS."""
+class ValidateRoomQrRequest(BaseModel):
+    """Payload to validate static door QR token before student proceeds to face scan."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -92,7 +92,22 @@ class QrAttendanceRequest(BaseModel):
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     accuracy: float | None = Field(default=None, ge=0.0)
-    catatan: str | None = Field(default=None, max_length=255)
+
+
+class ValidateRoomQrResponse(BaseModel):
+    """Validation response confirming the student has an active class in the scanned room."""
+
+    valid: bool = True
+    ruangan_kode: str
+    ruangan_nama: str
+    sesi_presensi_id: str
+    jadwal_id: str
+    matkul_nama: str
+    jam_mulai: str | None = None
+    jam_selesai: str | None = None
+    kelas_nama: str | None = None
+    qr_token: str
+    message: str
 
 
 class FaceAttendanceRequest(BaseModel):
@@ -100,7 +115,6 @@ class FaceAttendanceRequest(BaseModel):
 
     image_base64: str = Field(..., min_length=16)
     sesi_presensi_id: str | None = None
-    qr_token: str | None = None
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     accuracy: float | None = Field(default=None, ge=0.0)

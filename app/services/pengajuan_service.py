@@ -9,6 +9,7 @@ from uuid import uuid4
 from app.core.exceptions import (
     BadRequestError,
     ConflictError,
+    ExternalServiceError,
     ForbiddenError,
     NotFoundError,
 )
@@ -21,6 +22,7 @@ from app.db.repositories import (
 from app.schemas.auth import MessageResponse
 from app.schemas.pengajuan import (
     DocumentUploadResponse,
+    PengajuanDecisionResponse,
     PengajuanItem,
     PengajuanListResponse,
     PengajuanMutationResponse,
@@ -91,12 +93,12 @@ class PengajuanService:
             content=content,
             content_type=mime,
         )
-        signed_url = self.pengajuan_repo.get_document_signed_url(storage_path)
+        public_url = self.pengajuan_repo.get_document_public_url(storage_path)
 
         return DocumentUploadResponse(
             message="Dokumen surat izin berhasil diunggah.",
             dokumen_path=storage_path,
-            dokumen_url=signed_url,
+            dokumen_url=public_url,
             content_type=mime,
             size_bytes=len(content),
         )
@@ -131,12 +133,11 @@ class PengajuanService:
         db_jenis, _, cleaned_alasan = _normalize_jenis_for_db(jenis, alasan)
 
         tanggal_iso = self._parse_date_iso(tanggal)
-        sesi, resolved_jadwal = self._resolve_or_create_sesi(
+        sesi, resolved_jadwal = self._resolve_sesi(
             student=student,
             sesi_presensi_id=sesi_presensi_id,
             jadwal_id=jadwal_id,
             matakuliah=matakuliah,
-            tanggal_iso=tanggal_iso,
         )
 
         uploaded_path: str | None = None
@@ -148,9 +149,10 @@ class PengajuanService:
         final_doc_path = uploaded_path or (dokumen_path.strip() if dokumen_path else None)
 
         created_kehadiran_here = False
-        existing_kehadiran = self.kehadiran_repo.get_kehadiran_by_sesi_and_nim(
+        existing_kehadiran = self.kehadiran_repo.get_kehadiran_by_sesi_nim_tanggal(
             str(sesi["id"]),
             nim,
+            tanggal_iso,
         )
         if existing_kehadiran and self.pengajuan_repo.get_by_kehadiran_id(str(existing_kehadiran["id"])):
             if uploaded_path:
@@ -164,6 +166,7 @@ class PengajuanService:
                 kehadiran_row = self.kehadiran_repo.upsert_kehadiran(
                     sesi_presensi_id=str(sesi["id"]),
                     nim=nim,
+                    tanggal_iso=tanggal_iso,
                     fields={"status": db_jenis},
                 )
                 created_kehadiran_here = True
@@ -226,11 +229,14 @@ class PengajuanService:
             raise NotFoundError("Pengajuan tidak ditemukan.")
 
         if next_db_jenis is not None and existing.get("kehadiran_id"):
-            sesi_id = (existing.get("kehadiran") or {}).get("sesi_presensi_id")
+            kehadiran = existing.get("kehadiran") or {}
+            sesi_id = kehadiran.get("sesi_presensi_id")
+            tanggal = str(kehadiran.get("tanggal") or now_wib().date().isoformat())[:10]
             if sesi_id:
                 self.kehadiran_repo.upsert_kehadiran(
                     sesi_presensi_id=str(sesi_id),
                     nim=nim,
+                    tanggal_iso=tanggal,
                     fields={"status": next_db_jenis},
                 )
 
@@ -261,13 +267,112 @@ class PengajuanService:
 
         return MessageResponse(message="Pengajuan berhasil dihapus.")
 
-    def _resolve_or_create_sesi(
+    def decide_pengajuan(
+        self,
+        pengajuan_id: str,
+        nip: str,
+        keputusan: str,
+        catatan: str | None = None,
+    ) -> PengajuanDecisionResponse:
+        """Store a lecturer decision and derive the attendance status from it."""
+        row = self.pengajuan_repo.get_by_id(pengajuan_id)
+        if not row:
+            raise NotFoundError("Pengajuan tidak ditemukan.")
+
+        kehadiran = row.get("kehadiran") or {}
+        sesi = kehadiran.get("sesi_presensi") or {}
+        jadwal_id = sesi.get("jadwal_id")
+        jadwal = self.jadwal_repo.get_by_id(str(jadwal_id)) if jadwal_id else None
+        if not jadwal:
+            raise NotFoundError("Jadwal pengajuan tidak ditemukan.")
+        if str(jadwal.get("dosen_nip")) != nip:
+            raise ForbiddenError("Pengajuan ini bukan untuk jadwal Anda.")
+
+        current = str(row.get("status_pengajuan") or "pending")
+        stored_status = str(kehadiran.get("status") or "").lower()
+        derived_status = (
+            "hadir"
+            if stored_status == "hadir"
+            else self._derived_attendance_status(
+                str(row.get("jenis") or "izin"),
+                keputusan,
+            )
+        )
+        if current == keputusan:
+            return PengajuanDecisionResponse(
+                message="Keputusan pengajuan sudah tersimpan.",
+                id=str(row["id"]),
+                kehadiran_id=str(row["kehadiran_id"]),
+                status_pengajuan=keputusan,
+                status_kehadiran=derived_status,
+                catatan_dosen=row.get("catatan_dosen"),
+                diputus_oleh=str(row.get("diputus_oleh") or nip),
+            )
+        if current != "pending":
+            raise ConflictError("Pengajuan ini sudah diputuskan.")
+
+        cleaned_catatan = (catatan or "").strip() or None
+        updated = self.pengajuan_repo.update_by_id(
+            pengajuan_id,
+            {
+                "status_pengajuan": keputusan,
+                "diputus_oleh": nip,
+                "catatan_dosen": cleaned_catatan,
+            },
+        )
+        if not updated:
+            raise NotFoundError("Pengajuan tidak ditemukan.")
+
+        kehadiran_id = str(row["kehadiran_id"])
+        if derived_status != stored_status:
+            try:
+                self.kehadiran_repo.update_kehadiran_by_id(
+                    kehadiran_id,
+                    {"status": derived_status},
+                )
+            except Exception as exc:
+                self._revert_decision(pengajuan_id)
+                raise ExternalServiceError(
+                    "Gagal menyimpan status presensi dari keputusan pengajuan."
+                ) from exc
+
+        return PengajuanDecisionResponse(
+            message="Keputusan pengajuan berhasil disimpan.",
+            id=str(row["id"]),
+            kehadiran_id=kehadiran_id,
+            status_pengajuan=keputusan,
+            status_kehadiran=derived_status,
+            catatan_dosen=cleaned_catatan,
+            diputus_oleh=nip,
+        )
+
+    @staticmethod
+    def _derived_attendance_status(jenis: str, keputusan: str) -> str:
+        """Approved leave keeps its type; a rejection becomes Alfa."""
+        if keputusan == "ditolak":
+            return "alfa"
+        normalized = jenis.strip().lower()
+        return normalized if normalized in ("izin", "sakit") else "izin"
+
+    def _revert_decision(self, pengajuan_id: str) -> None:
+        try:
+            self.pengajuan_repo.update_by_id(
+                pengajuan_id,
+                {
+                    "status_pengajuan": "pending",
+                    "diputus_oleh": None,
+                    "catatan_dosen": None,
+                },
+            )
+        except Exception:
+            pass
+
+    def _resolve_sesi(
         self,
         student: dict[str, Any],
         sesi_presensi_id: str | None,
         jadwal_id: str | None,
         matakuliah: str | None,
-        tanggal_iso: str,
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         if sesi_presensi_id:
             sesi = self.kehadiran_repo.get_sesi_by_id(sesi_presensi_id)
@@ -314,11 +419,9 @@ class PengajuanService:
                     "Jadwal perkuliahan tidak ditemukan di database untuk pengajuan ini."
                 )
 
-        sesi = self.kehadiran_repo.get_or_create_sesi_presensi(
-            jadwal_id=str(jadwal["id"]),
-            tanggal_iso=tanggal_iso,
-            defaults={"dibuka_oleh": jadwal.get("dosen_nip"), "is_open": False},
-        )
+        sesi = self.kehadiran_repo.get_sesi_by_jadwal_id(str(jadwal["id"]))
+        if not sesi:
+            raise NotFoundError("Sesi presensi untuk jadwal ini tidak ditemukan.")
         return sesi, jadwal
 
     def _to_pengajuan_item(
@@ -355,9 +458,9 @@ class PengajuanService:
             jenis=public_jenis,
             alasan=raw_alasan,
             matakuliah=matakuliah,
-            tanggal=str(sesi["tanggal"]) if sesi.get("tanggal") else None,
+            tanggal=str(kehadiran["tanggal"])[:10] if kehadiran.get("tanggal") else None,
             dokumen_path=doc_path,
-            dokumen_url=self.pengajuan_repo.get_document_signed_url(doc_path),
+            dokumen_url=self.pengajuan_repo.get_document_public_url(doc_path),
             status_pengajuan=str(row.get("status_pengajuan") or "pending"),
             catatan_dosen=row.get("catatan_dosen"),
             created_at=row.get("created_at"),

@@ -4,20 +4,55 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_current_dosen, get_dosen_service
+from app.api.deps import get_current_dosen, get_dosen_service, get_pengajuan_service
+from app.schemas.auth import MessageResponse
 from app.schemas.dosen import (
+    DosenChangePasswordRequest,
+    DosenCheckEmailResponse,
     DosenDashboardResponse,
     DosenKehadiranListResponse,
     DosenLoginRequest,
     DosenLoginResponse,
     DosenMatkulListResponse,
-    SesiPresensiQrResponse,
+    DosenRegisterRequest,
+    DosenRegisterResponse,
+    DosenTestingToggleRequest,
+    DosenTestingToggleResponse,
+)
+from app.schemas.pengajuan import (
+    PengajuanDecisionRequest,
+    PengajuanDecisionResponse,
 )
 from app.services.dosen_service import DosenService
+from app.services.pengajuan_service import PengajuanService
+from app.services.testing_toggles import testing_toggles
 
 router = APIRouter(tags=["Dosen"])
+
+
+@router.get("/auth/dosen/check-email", response_model=DosenCheckEmailResponse, tags=["Authentication"])
+def check_dosen_email(
+    email: str = Query(..., min_length=1, description="Email dosen yang akan dicek."),
+    dosen_service: DosenService = Depends(get_dosen_service),
+) -> DosenCheckEmailResponse:
+    """Check whether a lecturer email is already registered."""
+    return dosen_service.check_email_registered(email)
+
+
+@router.post(
+    "/auth/dosen/register",
+    response_model=DosenRegisterResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Authentication"],
+)
+def register_dosen(
+    payload: DosenRegisterRequest,
+    dosen_service: DosenService = Depends(get_dosen_service),
+) -> DosenRegisterResponse:
+    """Register a new lecturer account linked to Supabase Auth and `dosen` table."""
+    return dosen_service.register(payload)
 
 
 @router.post("/auth/dosen/login", response_model=DosenLoginResponse, tags=["Authentication"])
@@ -27,6 +62,26 @@ def login_dosen(
 ) -> DosenLoginResponse:
     """Authenticate lecturer email and password and return a Bearer JWT token."""
     return dosen_service.login(payload)
+
+
+@router.put(
+    "/auth/dosen/change-password",
+    response_model=MessageResponse,
+    tags=["Authentication"],
+    summary="Ubah password dosen",
+    description=(
+        "Mengubah password dosen di **Supabase Auth** setelah memverifikasi password saat ini. "
+        "Wajib menggunakan Bearer token dosen.\n\n"
+        'Contoh request body:\n```json\n{"current_password": "dosen123", "new_password": "rahasia456", "confirm_password": "rahasia456"}\n```'
+    ),
+)
+def change_dosen_password(
+    payload: DosenChangePasswordRequest,
+    current_dosen: dict[str, Any] = Depends(get_current_dosen),
+    dosen_service: DosenService = Depends(get_dosen_service),
+) -> MessageResponse:
+    """Verify the current password and update the lecturer password in Supabase Auth."""
+    return dosen_service.change_password(current_dosen, payload)
 
 
 @router.get("/dosen/dashboard", response_model=DosenDashboardResponse)
@@ -74,40 +129,46 @@ def get_jadwal_kehadiran(
     )
 
 
-@router.post("/dosen/jadwal/{jadwal_id}/sesi-presensi", response_model=SesiPresensiQrResponse)
-def buka_sesi_presensi(
-    jadwal_id: UUID,
+@router.post(
+    "/dosen/pengajuan/{pengajuan_id}/keputusan",
+    response_model=PengajuanDecisionResponse,
+)
+def decide_pengajuan(
+    pengajuan_id: UUID,
+    payload: PengajuanDecisionRequest,
     current_dosen: dict[str, Any] = Depends(get_current_dosen),
-    dosen_service: DosenService = Depends(get_dosen_service),
-) -> SesiPresensiQrResponse:
-    """Open today's attendance session for this schedule and generate a dynamic QR code."""
-    return dosen_service.open_sesi_presensi(
-        jadwal_id=str(jadwal_id),
+    pengajuan_service: PengajuanService = Depends(get_pengajuan_service),
+) -> PengajuanDecisionResponse:
+    """Approve or reject one absence request and store the derived attendance status."""
+    return pengajuan_service.decide_pengajuan(
+        pengajuan_id=str(pengajuan_id),
         nip=str(current_dosen["nip"]),
+        keputusan=payload.keputusan,
+        catatan=payload.catatan,
     )
 
 
-@router.post("/dosen/sesi-presensi/{sesi_id}/qr", response_model=SesiPresensiQrResponse)
-def perbarui_qr_sesensi(
-    sesi_id: UUID,
+@router.get("/dosen/testing/lokasi-bypass", response_model=DosenTestingToggleResponse)
+def get_location_bypass(
     current_dosen: dict[str, Any] = Depends(get_current_dosen),
-    dosen_service: DosenService = Depends(get_dosen_service),
-) -> SesiPresensiQrResponse:
-    """Rotate QR token for an active open session, immediately invalidating old codes."""
-    return dosen_service.refresh_qr_sesensi(
-        sesi_id=str(sesi_id),
-        nip=str(current_dosen["nip"]),
+) -> DosenTestingToggleResponse:
+    """Return this lecturer's location-bypass toggle for testing."""
+    nip = str(current_dosen["nip"])
+    return DosenTestingToggleResponse(
+        dosen_nip=nip,
+        location_bypass=testing_toggles.is_location_bypass_enabled(nip),
     )
 
 
-@router.post("/dosen/sesi-presensi/{sesi_id}/tutup", response_model=SesiPresensiQrResponse)
-def tutup_sesi_presensi(
-    sesi_id: UUID,
+@router.put("/dosen/testing/lokasi-bypass", response_model=DosenTestingToggleResponse)
+def set_location_bypass(
+    payload: DosenTestingToggleRequest,
     current_dosen: dict[str, Any] = Depends(get_current_dosen),
-    dosen_service: DosenService = Depends(get_dosen_service),
-) -> SesiPresensiQrResponse:
-    """Close an attendance session and clear its dynamic QR code."""
-    return dosen_service.close_sesi_presensi(
-        sesi_id=str(sesi_id),
-        nip=str(current_dosen["nip"]),
+) -> DosenTestingToggleResponse:
+    """Enable/disable this lecturer's location-bypass toggle for testing."""
+    nip = str(current_dosen["nip"])
+    testing_toggles.set_location_bypass(nip, payload.enabled)
+    return DosenTestingToggleResponse(
+        dosen_nip=nip,
+        location_bypass=testing_toggles.is_location_bypass_enabled(nip),
     )

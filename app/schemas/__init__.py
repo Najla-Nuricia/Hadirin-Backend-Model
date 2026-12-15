@@ -19,6 +19,12 @@ from app.schemas.admin_master_data import (
     AdminTahunAjaranMutationResponse,
     AdminTahunAjaranWriteRequest,
 )
+from app.schemas.whitelist_nim import (
+    WhitelistNimItem,
+    WhitelistNimListResponse,
+    WhitelistNimMutationResponse,
+    WhitelistNimWriteRequest,
+)
 from app.schemas.jadwal import JadwalItem, JadwalListResponse, PengingatItem, PengingatResponse
 from app.schemas.mahasiswa import (
     MahasiswaCreateRequest,
@@ -44,7 +50,6 @@ from app.schemas.presensi import (
     PresensiHistoryItem,
     PresensiHistoryResponse,
     PresensiSummaryResponse,
-    QrAttendanceRequest,
 )
 from app.schemas.wajah import (
     FaceBase64Payload,
@@ -65,6 +70,10 @@ __all__ = [
     "AdminTahunAjaranListResponse",
     "AdminTahunAjaranMutationResponse",
     "AdminTahunAjaranWriteRequest",
+    "WhitelistNimItem",
+    "WhitelistNimListResponse",
+    "WhitelistNimMutationResponse",
+    "WhitelistNimWriteRequest",
     "ChangePasswordRequest",
     "DocumentUploadResponse",
     "FaceAttendanceRequest",
@@ -92,7 +101,6 @@ __all__ = [
     "PresensiHistoryItem",
     "PresensiHistoryResponse",
     "PresensiSummaryResponse",
-    "QrAttendanceRequest",
     "RegisterRequest",
     "RegisterResponse",
     "TokenResponse",
